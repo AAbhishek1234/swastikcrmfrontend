@@ -1,0 +1,95 @@
+/* Swastik Health Tech brand: navy #0B2E6B, blue #0A5BB5, green #2E8B2E (sampled from the logo).
+   The accent token is still called "gold" so existing classes (bg-gold, text-gold…) keep working. */
+
+/* ── Dark theme ────────────────────────────────────────────────────────── */
+:root {
+  --bg-primary:    #061224;
+  --bg-secondary:  #0A1A30;
+  --bg-tertiary:   #0D213B;
+
+  --text-primary:  #ffffff;
+  --text-nav:      rgba(255,255,255,0.82);
+  --text-secondary:rgba(255,255,255,0.62);
+  --text-muted:    rgba(255,255,255,0.42);
+  --text-faint:    rgba(255,255,255,0.28);
+
+  --card-bg:       rgba(255,255,255,0.03);
+  --card-bg-hover: rgba(255,255,255,0.06);
+
+  --border-subtle: rgba(255,255,255,0.08);
+  --border-faint:  rgba(255,255,255,0.05);
+
+  --header-bg:     rgba(6,18,36,0.72);
+  --overlay-bg:    rgba(6,18,36,0.97);
+
+  --color-gold:      #3C8EE6;
+  --color-gold-light:#66A9F0;
+  --color-leaf:      #5CC34A;
+
+  --font-family-body:    var(--font-inter), system-ui, sans-serif;
+  --font-family-heading: var(--font-poppins), var(--font-inter), system-ui, sans-serif;
+}
+
+/* ── Light theme ───────────────────────────────────────────────────────── */
+html.light {
+  --bg-primary:    #F3F7FC;
+  --bg-secondary:  #FFFFFF;
+  --bg-tertiary:   #E8F0FA;
+
+  --text-primary:  #0A0A0A;
+  --text-nav:      rgba(0,0,0,0.85);
+  --text-secondary:rgba(0,0,0,0.78);
+  --text-muted:    rgba(0,0,0,0.62);
+  --text-faint:    rgba(0,0,0,0.42);
+
+  --card-bg:       rgba(255,255,255,0.85);
+  --card-bg-hover: rgba(232,240,250,0.9);
+
+  --border-subtle: rgba(11,46,107,0.12);
+  --border-faint:  rgba(11,46,107,0.07);
+
+  --header-bg:     rgba(255,255,255,0.88);
+  --overlay-bg:    rgba(243,247,252,0.97);
+
+  --color-gold:      #0A5BB5;
+  --color-gold-light:#1F75D1;
+  --color-leaf:      #2E8B2E;
+}
+
+/* ── Base resets ───────────────────────────────────────────────────────── */
+* { 
+  box-sizing: border-box; 
+  border-color: var(--border-subtle);
+}
+
+body {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-family-body);
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  color: var(--text-primary);
+  font-family: var(--font-family-heading);
+  font-weight: 500;
+}
+
+p { 
+  color: var(--text-secondary); 
+  line-height: 1.6; 
+}
+
+a { 
+  color: var(--color-gold); 
+  text-decoration: none; 
+}
+a:hover { 
+  color: var(--color-gold-light); 
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────────────────── */
+::-webkit-scrollbar       { width: 8px; }
+::-webkit-scrollbar-track { background: var(--bg-primary); }
+::-webkit-scrollbar-thumb { background: var(--color-gold); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-gold-light); }

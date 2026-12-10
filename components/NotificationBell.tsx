@@ -1,0 +1,184 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Bell, AlertTriangle, Clock, UserPlus, BellRing } from 'lucide-react';
+import { toast } from 'sonner';
+import { CRM_API, Task, Lead, LiveEvent, openLiveStream, formatDateTime, timeAgo } from '../lib/api';
+
+type Notif = { overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } };
+
+const SEEN_KEY = 'crm_notif_seen_at';
+const assignedTime = (l: Lead) => new Date(l.assignedAt || l.createdAt).getTime();
+
+/** Short two-tone chime for a new lead. Silently does nothing if the browser blocks audio. */
+function chime() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [880, 1320].forEach((freq, i) => {
+      const osc = ctx.createOscillator(); const gain = ctx.createGain();
+      osc.frequency.value = freq; osc.type = 'sine';
+      const t = ctx.currentTime + i * 0.16;
+      gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.2, t + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      osc.connect(gain).connect(ctx.destination); osc.start(t); osc.stop(t + 0.16);
+    });
+    setTimeout(() => ctx.close(), 600);
+  } catch { /* audio not allowed */ }
+}
+
+export default function NotificationBell() {
+  const router = useRouter();
+  const [data, setData] = useState<Notif | null>(null);
+  const [open, setOpen] = useState(false);
+  const [live, setLive] = useState(false);
+  // New-lead items assigned after this time count as unread; opening the bell marks them read.
+  const [seenAt, setSeenAt] = useState<number>(() => (typeof window === 'undefined' ? 0 : Number(localStorage.getItem(SEEN_KEY) || 0)));
+  const [highlightAfter, setHighlightAfter] = useState(0);
+  const [desktopPerm, setDesktopPerm] = useState<string>(() => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'));
+  const remindedRef = useRef<Set<string>>(new Set());
+  const ref = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const d = await CRM_API.getNotifications();
+      setData(d);
+      // Pop a reminder once for each follow-up that falls due in the next hour.
+      d.dueSoon.forEach((t) => {
+        if (remindedRef.current.has(t._id)) return;
+        remindedRef.current.add(t._id);
+        toast.info(`Reminder: ${t.title}`, { description: `Due ${formatDateTime(t.dueAt)}`, duration: 10000 });
+      });
+    } catch {}
+  }, []);
+
+  // A lead was just assigned to me: pop it, chime, refresh the bell and any open lead list.
+  const onLive = useCallback((e: LiveEvent) => {
+    if (e.event === 'ready') { setLive(true); return; }
+    if (e.event !== 'lead_assigned') return;
+    const d = e.data;
+    const title = d.count && d.count > 1 ? `${d.count} new leads assigned to you` : `New lead assigned: ${d.name || 'Lead'}`;
+    const desc = [d.leadCode, d.diseaseName || d.service, d.source, d.assignedBy ? `by ${d.assignedBy}` : ''].filter(Boolean).join(' · ');
+    const href = d._id ? `/leads/${d._id}` : '/leads';
+    toast.success(title, { description: desc, duration: 15000, action: { label: 'Open', onClick: () => router.push(href) } });
+    chime();
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(title, { body: desc, tag: d._id || 'lead-assigned' });
+      n.onclick = () => { window.focus(); router.push(href); n.close(); };
+    }
+    window.dispatchEvent(new Event('crm:lead-assigned'));
+    load();
+  }, [load, router]);
+
+  useEffect(() => {
+    const first = setTimeout(load, 0);
+    const id = setInterval(load, 60000); // fallback if the live stream is down
+    return () => { clearTimeout(first); clearInterval(id); };
+  }, [load]);
+
+  // Live stream with automatic reconnect.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let stopped = false;
+    (async () => {
+      while (!stopped) {
+        try { await openLiveStream(onLive, ctrl.signal); } catch { /* reconnect below */ }
+        if (stopped) break;
+        setLive(false);
+        await new Promise((r) => setTimeout(r, 5000));
+        if (!stopped) load(); // catch up on anything missed while disconnected
+      }
+    })();
+    return () => { stopped = true; ctrl.abort(); };
+  }, [onLive, load]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const toggle = () => {
+    if (!open) {
+      load();
+      // Highlight what was unread while the panel is open, then mark everything read.
+      setHighlightAfter(seenAt);
+      const now = Date.now();
+      setSeenAt(now);
+      localStorage.setItem(SEEN_KEY, String(now));
+    }
+    setOpen(!open);
+  };
+
+  const enableDesktop = async () => {
+    try { setDesktopPerm(await Notification.requestPermission()); } catch {}
+  };
+
+  const unreadLeads = (data?.newLeads || []).filter((l) => assignedTime(l) > seenAt).length;
+  const total = (data?.counts.overdue || 0) + (data?.counts.dueSoon || 0) + unreadLeads;
+
+  return (
+    <div className="relative" ref={ref}>
+      <button onClick={toggle} aria-label="Notifications" title={live ? 'Live notifications on' : 'Notifications'}
+        className="relative p-2.5 rounded-xl border border-border-subtle hover:bg-card-bg-hover text-text-secondary hover:text-gold cursor-pointer">
+        <Bell className="w-5 h-5" />
+        {total > 0 && (
+          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">{total > 99 ? '99+' : total}</span>
+        )}
+      </button>
+      {open && data && (
+        <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-96 bg-bg-secondary border border-border-subtle rounded-2xl shadow-2xl z-50 overflow-hidden">
+          <div className="px-4 py-3 border-b border-border-subtle flex items-center justify-between">
+            <span className="text-sm font-semibold text-text-primary flex items-center gap-2">
+              Needs your attention
+              <span className={`w-1.5 h-1.5 rounded-full ${live ? 'bg-emerald-400' : 'bg-text-faint'}`} title={live ? 'Live' : 'Reconnecting…'} />
+            </span>
+            <Link href="/tasks" onClick={() => setOpen(false)} className="text-xs">All tasks →</Link>
+          </div>
+          {desktopPerm === 'default' && (
+            <button onClick={enableDesktop} className="w-full flex items-center gap-2 px-4 py-2 text-[11px] text-text-secondary bg-card-bg-hover/50 hover:text-gold border-b border-border-faint cursor-pointer">
+              <BellRing className="w-3.5 h-3.5" />Turn on desktop alerts for new leads (when this tab is in the background)
+            </button>
+          )}
+          <div className="max-h-[min(420px,70vh)] overflow-y-auto divide-y divide-border-faint">
+            {data.newLeads.map((l) => {
+              const unread = assignedTime(l) > highlightAfter;
+              return (
+                <Link key={l._id} href={`/leads/${l._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
+                  <UserPlus className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-text-primary truncate">New lead assigned: <b>{l.name}</b></div>
+                    <div className="text-[10px] text-text-muted truncate">
+                      {[l.diseaseName, l.source, l.assignedBy ? `by ${l.assignedBy}` : ''].filter(Boolean).join(' · ')} · {timeAgo(l.assignedAt || l.createdAt)}
+                    </div>
+                  </div>
+                  {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
+                </Link>
+              );
+            })}
+            {[...data.overdue.map((t) => ({ t, kind: 'overdue' as const })), ...data.dueSoon.map((t) => ({ t, kind: 'soon' as const }))].map(({ t, kind }) => (
+              <Link key={t._id} href={t.lead ? `/leads/${t.lead._id}` : '/tasks'} onClick={() => setOpen(false)}
+                className="flex gap-3 px-4 py-3 hover:bg-card-bg-hover">
+                {kind === 'overdue' ? <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" /> : <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
+                <div className="min-w-0">
+                  <div className="text-xs text-text-primary truncate">{t.title}</div>
+                  <div className="text-[10px] text-text-muted">{kind === 'overdue' ? 'Overdue' : 'Due'} {timeAgo(t.dueAt)} · {t.type}</div>
+                </div>
+              </Link>
+            ))}
+            {data.counts.overdue > data.overdue.length && (
+              <Link href="/tasks" onClick={() => setOpen(false)} className="block px-4 py-2.5 text-[11px] text-rose-400 hover:bg-card-bg-hover">
+                +{data.counts.overdue - data.overdue.length} more overdue follow-ups →
+              </Link>
+            )}
+            {data.newLeads.length === 0 && data.overdue.length === 0 && data.dueSoon.length === 0 && (
+              <div className="px-4 py-10 text-center text-xs text-text-muted">You&apos;re all caught up 🎉</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
