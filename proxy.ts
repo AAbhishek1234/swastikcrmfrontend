@@ -12,6 +12,13 @@ export function proxy(req: NextRequest) {
   const isProtected = PROTECTED_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
 
+  // The app sends people here when the API rejected their session. Drop the old cookie (it is httpOnly, so
+  // browser code cannot), otherwise /login and /dashboard would keep redirecting to each other.
+  if (isPublic && req.nextUrl.searchParams.has('expired')) {
+    const res = NextResponse.next();
+    res.cookies.delete('token');
+    return res;
+  }
   if (isPublic && token) return NextResponse.redirect(new URL('/dashboard', req.url));
   if (isProtected && !token) return NextResponse.redirect(new URL('/login', req.url));
   return NextResponse.next();

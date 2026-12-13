@@ -30,6 +30,8 @@ export default function LoginPage() {
   const { isAuthenticated, loading, error } = useSelector((state: RootState) => state.auth);
 
   useEffect(() => { dispatch(clearError()); }, [dispatch]);
+  // "?expired=1" is only a signal for proxy.ts to clear the old cookie; by now it has done its job.
+  useEffect(() => { if (window.location.search) window.history.replaceState(null, '', '/login'); }, []);
   // Full page load, not router.push: the client router may hold a "/dashboard → /login" redirect it
   // cached while signed out (proxy.ts), and would replay it instead of asking the server again.
   useEffect(() => { if (isAuthenticated) window.location.replace('/dashboard'); }, [isAuthenticated]);
@@ -96,7 +98,7 @@ export default function LoginPage() {
         <path d="M1240 897 C 1420 850, 1600 800, 1754 790 L1754 897 Z" fill="url(#lg-blue)" />
         <path d="M1000 897 C 1250 820, 1520 770, 1754 760" stroke="#FFFFFF" strokeWidth="3" fill="none" opacity="0.8" />
       </svg>
-      <Image src="/brand/login-leaf.png" alt="" width={300} height={297} aria-hidden="true"
+      <Image src="/brand/login-leaf.png" alt="" loading="eager" width={300} height={297} aria-hidden="true"
         className="pointer-events-none select-none absolute -left-6 bottom-0 w-40 sm:w-52 lg:w-[calc(300*var(--u))] opacity-90" />
 
       {/* ── Stage: the 1754×897 canvas on desktop, a stacked column on smaller screens ── */}
@@ -104,7 +106,7 @@ export default function LoginPage() {
         {/* Left: brand */}
         <section className="flex flex-col items-center text-center lg:items-start lg:text-left lg:absolute lg:left-[calc(243*var(--u))] lg:top-[calc(85*var(--u))]">
           <Image src="/brand/swastik-logo.png" alt="Swastik Health Tech — Better Vision. Better Life." width={691} height={247}
-            className="w-44 sm:w-52 h-auto lg:w-[calc(350*var(--u))]" priority />
+            className="w-44 sm:w-52 h-auto lg:w-[calc(350*var(--u))]" loading="eager" />
 
           <h1 className="hidden lg:block lg:mt-[calc(58*var(--u))] font-heading text-[31px] leading-[1.2] sm:text-[36px] lg:text-[calc(56*var(--u))] lg:leading-[calc(66*var(--u))] tracking-[-0.01em]"
             style={{ color: NAVY, fontWeight: 600 }}>
@@ -129,7 +131,7 @@ export default function LoginPage() {
         </section>
 
         {/* 3D eye illustration (desktop only), placed where the reference has it */}
-        <Image src="/brand/login-eye.png" alt="" width={560} height={320} aria-hidden="true"
+        <Image src="/brand/login-eye.png" alt="" loading="eager" width={560} height={320} aria-hidden="true"
           className="hidden lg:block absolute select-none pointer-events-none"
           style={{ left: u(230), top: u(548), width: u(560), height: u(320) }} />
 

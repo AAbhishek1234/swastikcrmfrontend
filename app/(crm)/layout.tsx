@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
-import { useRouter, usePathname } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import Sidebar from '../../components/Sidebar';
 import NotificationBell from '../../components/NotificationBell';
 import { useAppDispatch, useAppSelector } from '../../lib/store/store';
@@ -28,7 +28,6 @@ const getTitle = (pathname: string): [string, string] => {
 };
 
 export default function CRMLayout({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
   const dispatch = useAppDispatch();
   const { isAuthenticated, loading } = useAppSelector((s) => s.auth);
@@ -36,8 +35,9 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (!loading && !isAuthenticated) router.push('/login');
-  }, [isAuthenticated, loading, router]);
+    // Full page load so proxy.ts can clear the rejected session cookie.
+    if (!loading && !isAuthenticated) window.location.replace('/login?expired=1');
+  }, [isAuthenticated, loading]);
 
   useEffect(() => {
     if (isAuthenticated && !crmLoaded) dispatch(loadCrmData());
