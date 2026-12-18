@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { CalendarPlus, CalendarCheck, PhoneCall, PhoneOutgoing, PhoneIncoming, Clock, CalendarClock } from 'lucide-react';
-import { CRM_API, Task, Activity, errMsg, formatDateTime, formatDuration } from '../../../lib/api';
+import { CRM_API, Task, Activity, errMsg, formatDateTime, formatDuration, telUrl } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Button, Card, Loading, Empty, Select, Tabs, StatTile, Input, cx } from '../../../components/ui';
 import { TaskModal } from '../../../components/LeadActions';
@@ -152,7 +152,7 @@ function CallRow({ call, onChanged }: { call: Activity; onChanged: () => void })
       <div className="flex-1 min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {lead ? <Link href={`/leads/${lead._id}`} className="text-sm font-medium !text-text-primary hover:!text-gold">{lead.name}</Link> : <span className="text-sm text-text-muted">Deleted lead</span>}
-          {lead && <a href={`tel:${lead.phone}`} className="text-xs !text-text-muted">{lead.phone}</a>}
+          {lead && <a href={telUrl(lead.phone)} className="text-xs !text-text-muted">{lead.phone}</a>}
           {call.outcome && <span className={cx('px-1.5 py-0.5 rounded-md text-[10px] border font-medium', OUTCOME_TONE[call.outcome] || 'border-border-subtle text-text-muted')}>{call.outcome}</span>}
           {(call.duration || 0) > 0 && <span className="text-[11px] text-text-muted">{formatDuration(call.duration)}</span>}
           <span className="text-[11px] text-text-faint">by {call.userName}</span>

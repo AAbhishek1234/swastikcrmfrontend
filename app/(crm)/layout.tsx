@@ -5,6 +5,7 @@ import { Menu } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import Sidebar from '../../components/Sidebar';
 import NotificationBell from '../../components/NotificationBell';
+import KeyboardShortcuts from '../../components/KeyboardShortcuts';
 import { Spinner } from '../../components/ui';
 import { useAppDispatch, useAppSelector } from '../../lib/store/store';
 import { loadCrmData } from '../../lib/store/slices/crmSlice';
@@ -70,6 +71,7 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
           <NotificationBell />
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">{children}</main>
+        <KeyboardShortcuts />
       </div>
     </div>
   );

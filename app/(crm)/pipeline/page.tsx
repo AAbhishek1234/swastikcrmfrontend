@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Phone, RefreshCw, IndianRupee, ArrowRightLeft, ChevronLeft, ChevronRight } from 'lucide-react';
-import { CRM_API, Lead, Stage, errMsg, formatINR } from '../../../lib/api';
+import { CRM_API, Lead, Stage, errMsg, formatINR, SURGERY_DATE_STAGE, toDateInput, fromDateInput } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Button, Loading, Select, PriorityBadge, Modal, Field, Textarea, cx } from '../../../components/ui';
-import { FollowUpLabel, useCallFlow, PaymentModePicker } from '../../../components/LeadActions';
+import { FollowUpLabel, useCallFlow, PaymentModePicker, SurgeryDateField } from '../../../components/LeadActions';
 
 type Column = { stage: Stage; count: number; value: number; leads: Lead[] };
 
@@ -23,6 +23,7 @@ export default function PipelinePage() {
   const [lostReason, setLostReason] = useState('');
   const [comment, setComment] = useState('');
   const [payment, setPayment] = useState('');
+  const [surgery, setSurgery] = useState('');
   // Phones show one stage at a time (drag and drop does not work on touch screens).
   const [mobileStage, setMobileStage] = useState<string | null>(null);
 
@@ -73,17 +74,17 @@ export default function PipelinePage() {
   useEffect(() => { load(); }, [load]);
   const { startCall, callModal } = useCallFlow(() => load());
 
-  const move = async (lead: Lead, to: string, reason?: string, note?: string, paymentMode?: string) => {
+  const move = async (lead: Lead, to: string, reason?: string, note?: string, paymentMode?: string, surgeryAt?: string) => {
     if (!columns) return;
     // Optimistic move
     const prev = columns;
     setColumns(columns.map((c) => {
       if (c.stage.name === lead.leadStatus) return { ...c, count: c.count - 1, value: c.value - (lead.dealValue || 0), leads: c.leads.filter((l) => l._id !== lead._id) };
-      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + (lead.dealValue || 0), leads: [{ ...lead, leadStatus: to, paymentMode: paymentMode || lead.paymentMode }, ...c.leads] };
+      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + (lead.dealValue || 0), leads: [{ ...lead, leadStatus: to, paymentMode: paymentMode || lead.paymentMode, surgeryAt: surgeryAt || lead.surgeryAt }, ...c.leads] };
       return c;
     }));
     try {
-      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason, paymentMode);
+      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason, paymentMode, surgeryAt);
       toast.success(`${lead.name} → ${to}`);
     } catch (e) { setColumns(prev); toast.error(errMsg(e)); }
   };
@@ -104,7 +105,10 @@ export default function PipelinePage() {
     const cat = columns?.find((c) => c.stage.name === to)?.stage.category;
     // Won/lost ask for a comment (and a reason for lost); the first move from "New" asks for the mode of payment.
     const askPayment = cat !== 'lost' && lead.leadStatus === 'New';
-    if (cat === 'lost' || cat === 'won' || askPayment) { setPendingMove({ lead, to }); setLostReason(''); setComment(''); setPayment(lead.paymentMode || ''); }
+    const askSurgery = to === SURGERY_DATE_STAGE;
+    if (cat === 'lost' || cat === 'won' || askPayment || askSurgery) {
+      setPendingMove({ lead, to }); setLostReason(''); setComment(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt));
+    }
     else move(lead, to);
   };
 
@@ -258,12 +262,16 @@ export default function PipelinePage() {
         const askPayment = !lost && pendingMove.lead.leadStatus === 'New';
         const needsPayment = askPayment && !pendingMove.lead.paymentMode;
         const newPayment = askPayment && payment && payment !== pendingMove.lead.paymentMode ? payment : undefined;
+        const askSurgery = pendingMove.to === SURGERY_DATE_STAGE;
+        const needsSurgery = askSurgery && !pendingMove.lead.surgeryAt;
+        const newSurgery = askSurgery && surgery && surgery !== toDateInput(pendingMove.lead.surgeryAt) ? fromDateInput(surgery) : undefined;
         return (
         <Modal open onClose={() => setPendingMove(null)} size="sm" title={`Move to ${pendingMove.to}`} subtitle={pendingMove.lead.name}
-          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" disabled={needsPayment && !payment}
-            onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment, newPayment); setPendingMove(null); }}>Confirm</Button></>}>
+          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" disabled={(needsPayment && !payment) || (needsSurgery && !surgery)}
+            onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment, newPayment, newSurgery); setPendingMove(null); }}>Confirm</Button></>}>
           <div className="space-y-4">
             {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
+            {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
             {lost && (
               <Field label="Lost reason"><Select value={lostReason} onChange={(e) => setLostReason(e.target.value)} placeholder="Choose a reason" options={settings?.lostReasons || []} /></Field>
             )}

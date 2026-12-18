@@ -26,7 +26,7 @@ export default function DashboardPage() {
       const [o, t, r] = await Promise.all([
         CRM_API.getOverview(),
         CRM_API.listTasks({ view: 'pending', user: 'me', limit: 8 }),
-        CRM_API.getLeads({ limit: 6, sort: 'newest' }),
+        CRM_API.getLeads({ limit: 5, sort: 'newest' }),
       ]);
       setData(o); setTasks(t.tasks); setRecent(r.leads);
     } catch (e) { toast.error(errMsg(e)); }

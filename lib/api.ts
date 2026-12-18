@@ -312,7 +312,7 @@ export const CRM_API = {
   createLead: (body: Partial<Lead> & { assignedUser?: string | null }) => request<Lead>('POST', '/api/leads', body),
   updateLead: (id: string, body: Partial<Lead>) => request<Lead>('PATCH', `/api/leads/${id}`, body),
   deleteLead: (id: string) => request('DELETE', `/api/leads/${id}`),
-  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string, paymentMode?: string) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason, paymentMode }),
+  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string, paymentMode?: string, surgeryAt?: string) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason, paymentMode, surgeryAt }),
   assignLead: (id: string, userId: string | null) => request<Lead>('PATCH', `/api/leads/${id}/assign`, { userId }),
   addLeadNote: (id: string, message: string, fileIds?: string[]) => request<Lead>('POST', `/api/leads/${id}/notes`, { message, ...(fileIds?.length && { fileIds }) }),
   updateLeadNote: (leadId: string, noteId: string, message: string) => request<Lead>('PATCH', `/api/leads/${leadId}/notes/${noteId}`, { message }),
@@ -325,7 +325,7 @@ export const CRM_API = {
 
   // Communication
   initiateCall: (id: string) => request<{ provider: string; telLink?: string; activityId?: string }>('POST', `/api/leads/${id}/call`),
-  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; paymentMode?: string; activityId?: string; direction?: string; fileIds?: string[] }) =>
+  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; paymentMode?: string; surgeryAt?: string; activityId?: string; direction?: string; fileIds?: string[] }) =>
     request<{ lead: Lead }>('POST', `/api/leads/${id}/calls`, body),
   sendWhatsApp: (id: string, body: { templateId?: string; message?: string; nextFollowUpAt?: string | null }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/whatsapp`, body),
   sendEmail: (id: string, body: { templateId?: string; subject?: string; message?: string }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/email`, body),
@@ -418,6 +418,44 @@ export const toLocalInput = (d?: string | Date | null) => {
 };
 
 export const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : null);
+
+/** wa.me link for a phone number: 10-digit Indian numbers get the 91 country code. */
+export const whatsAppUrl = (phone: string) => {
+  let d = String(phone || '').replace(/\D/g, '');
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 10) d = '91' + d;
+  return `https://wa.me/${d}`;
+};
+
+/** Phone dialer link with the country code, so the keypad opens with the full number: "9876543210" -> "tel:+919876543210". */
+export const telUrl = (phone: string) => {
+  const raw = String(phone || '').trim();
+  let d = raw.replace(/\D/g, '');
+  if (raw.startsWith('+')) return `tel:+${d}`;
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  return d.length === 10 ? `tel:+91${d}` : `tel:${d}`;
+};
+
+/** Moving a lead into this stage asks for the date of surgery (the server checks it too). */
+export const SURGERY_DATE_STAGE = 'OPD Schedule';
+
+/** Value for <input type="date"> (YYYY-MM-DD, local day) from an ISO date. */
+export const toDateInput = (d?: string | Date | null) => toLocalInput(d).slice(0, 10);
+
+/** Local midnight of a YYYY-MM-DD value, as ISO. */
+export const fromDateInput = (v: string) => {
+  if (!v) return '';
+  const [y, m, day] = v.split('-').map(Number);
+  return new Date(y, m - 1, day).toISOString();
+};
+
+/** Surgery date: "22 Dec 2026", with the time only when one was set. */
+export const formatSurgeryDate = (d?: string | null) => {
+  if (!d) return '';
+  const dt = new Date(d);
+  return dt.getHours() || dt.getMinutes() ? formatDateTime(d) : formatDate(d);
+};
 
 export const displayName = (u?: { name?: string; username: string } | null) => (u ? u.name || u.username : '');
 

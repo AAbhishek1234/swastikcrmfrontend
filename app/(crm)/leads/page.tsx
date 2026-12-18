@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
-  Search, Upload, UserPlus, Download, ChevronLeft, ChevronRight, SlidersHorizontal, X, Users, RefreshCw, StickyNote,
+  Search, Upload, UserPlus, Download, ChevronLeft, ChevronRight, SlidersHorizontal, X, Users, RefreshCw, StickyNote, PhoneOff,
 } from 'lucide-react';
 import { CRM_API, Lead, LeadFilters, Pagination, errMsg, timeAgo, formatINR, formatDateTime } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
-import { Button, Select, Input, StageBadge, PriorityBadge, Tag, Loading, Empty, Modal, Field } from '../../../components/ui';
-import { LeadFormModal, MessageModal, QuickContact, FollowUpLabel, useCallFlow } from '../../../components/LeadActions';
+import { Button, Select, Input, StageBadge, PriorityBadge, Tag, Loading, Empty, Modal, Field, cx } from '../../../components/ui';
+import { LEAD_SEARCH_ID } from '../../../components/KeyboardShortcuts';
+import { LeadFormModal, QuickContact, FollowUpLabel, useCallFlow, openWhatsAppChat } from '../../../components/LeadActions';
 import { QuickRemark } from '../../../components/QuickRemark';
 
 const FILTER_KEYS: (keyof LeadFilters)[] = [
@@ -59,7 +60,6 @@ export default function LeadsPage() {
   const [ready, setReady] = useState(false);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [waLead, setWaLead] = useState<Lead | null>(null);
   const [bulk, setBulk] = useState<{ action: string; value: string } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -169,7 +169,7 @@ export default function LeadsPage() {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 basis-full sm:basis-auto min-w-0 sm:min-w-[240px]">
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-text-muted" />
-          <Input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name, phone, lead ID, disease, doctor, hospital..." className="pl-10 py-2.5" />
+          <Input id={LEAD_SEARCH_ID} value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name, phone, lead ID, disease, doctor, hospital..." className="pl-10 py-2.5" />
         </div>
         <Select className="flex-1 min-w-[9rem] sm:flex-none sm:w-44 py-2.5" value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} />
         <Button onClick={() => setShowFilters(!showFilters)} className={activeCount ? 'border-gold text-gold' : ''}>
@@ -230,11 +230,29 @@ export default function LeadsPage() {
             <Select value={filters.sort || 'newest'} onChange={(e) => setFilter('sort', e.target.value)}
               options={[{ value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }, { value: 'updated', label: 'Recently updated' }, { value: 'followup', label: 'Follow-up date' }, { value: 'appointment', label: 'Appointment date' }, { value: 'surgery', label: 'Surgery date' }, ...(isManager ? [{ value: 'value', label: 'Estimated value' }] : []), { value: 'name', label: 'Name A–Z' }]} />
           </Field>
-          <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer col-span-2">
-            <input type="checkbox" className="accent-gold" checked={filters.untouched === 'true'} onChange={(e) => setFilter('untouched', e.target.checked ? 'true' : '')} />
-            Only leads never contacted
-          </label>
-          {(activeCount > 0 || filters.search) && <Button size="sm" variant="ghost" onClick={clearFilters}><X className="w-3.5 h-3.5" />Clear all</Button>}
+          {/* Bottom row: "never contacted" switch on the left, Clear all (red) on the right */}
+          <div className="col-span-full flex flex-wrap items-center justify-between gap-3 pt-3 mt-1 border-t border-border-faint">
+            {(() => {
+              const on = filters.untouched === 'true';
+              return (
+                <button type="button" role="switch" aria-checked={on} onClick={() => setFilter('untouched', on ? '' : 'true')}
+                  className={cx('inline-flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer transition-colors',
+                    on ? 'border-gold/50 bg-gold/10 text-gold' : 'border-border-subtle bg-bg-primary/40 text-text-secondary hover:text-text-primary hover:border-text-muted/40')}>
+                  <span className={cx('relative h-4 w-7 shrink-0 rounded-full transition-colors', on ? 'bg-gold' : 'bg-border-subtle')}>
+                    <span className={cx('absolute top-0.5 h-3 w-3 rounded-full bg-white shadow-sm transition-all', on ? 'left-3.5' : 'left-0.5')} />
+                  </span>
+                  <PhoneOff className="w-3.5 h-3.5" />
+                  Only leads never contacted
+                </button>
+              );
+            })()}
+            {(activeCount > 0 || filters.search) && (
+              <Button size="sm" variant="danger" onClick={clearFilters}
+                className="font-semibold !text-rose-600 !border-rose-500/60 !bg-rose-500/10 hover:!bg-rose-600 hover:!text-white hover:!border-rose-600">
+                <X className="w-3.5 h-3.5" />Clear all{activeCount > 0 ? ` (${activeCount})` : ''}
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -290,7 +308,7 @@ export default function LeadsPage() {
                         </div>
                         <div className="text-xs text-text-muted truncate">{l.phone}{l.city ? ` · ${l.city}` : ''}{l.age ? ` · ${l.age}y` : ''}</div>
                       </div>
-                      <QuickContact lead={l} onCall={startCall} onWhatsApp={setWaLead} />
+                      <QuickContact lead={l} onCall={startCall} onWhatsApp={(l) => openWhatsAppChat(l, reload)} />
                     </div>
                     {(l.diseaseName || l.diseaseCategory || l.service || l.appointmentAt) && (
                       <div className="text-[11px] text-text-secondary">
@@ -397,7 +415,7 @@ export default function LeadsPage() {
                       </>
                     )}
                   </td>
-                  <td className="py-3 px-2"><QuickContact lead={l} onCall={startCall} onWhatsApp={setWaLead} /></td>
+                  <td className="py-3 px-2"><QuickContact lead={l} onCall={startCall} onWhatsApp={(l) => openWhatsAppChat(l, reload)} /></td>
                 </tr>
               ))}
             </tbody>
@@ -434,7 +452,6 @@ export default function LeadsPage() {
       </Modal>
 
       <LeadFormModal open={addOpen} onClose={() => setAddOpen(false)} onSaved={reload} />
-      {waLead && <MessageModal open lead={waLead} channel="whatsapp" onClose={() => setWaLead(null)} onSent={reload} />}
       {callModal}
     </div>
   );

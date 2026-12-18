@@ -287,7 +287,7 @@ function TemplatesTab() {
         {edit && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Name" required><Input value={edit.name || ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. First contact" /></Field>
-            <Field label="Channel"><Select value={edit.channel} onChange={(e) => setEdit({ ...edit, channel: e.target.value as Template['channel'] })} options={['whatsapp', 'email', 'sms']} /></Field>
+            <Field label="Channel"><Select value={edit.channel} onChange={(e) => setEdit({ ...edit, channel: e.target.value as Template['channel'] })} options={[{ value: 'whatsapp', label: 'WhatsApp' }, { value: 'email', label: 'Email' }, { value: 'sms', label: 'SMS' }]} /></Field>
             {edit.channel === 'email' && <Field label="Subject" className="sm:col-span-2"><Input value={edit.subject || ''} onChange={(e) => setEdit({ ...edit, subject: e.target.value })} /></Field>}
             <Field label="Message" required className="sm:col-span-2"><Textarea rows={8} value={edit.body || ''} onChange={(e) => setEdit({ ...edit, body: e.target.value })} placeholder={'Namaste {{first_name}} ji,\nThis is {{agent}} from Swastik Health Tech ...'} /></Field>
           </div>

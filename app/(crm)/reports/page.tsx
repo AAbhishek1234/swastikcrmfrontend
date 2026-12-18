@@ -17,6 +17,15 @@ const PRESETS = [
   { label: '90 days', from: () => day(89) },
 ];
 
+/** Whole-number percentage, "0%" when there is nothing to divide by. */
+const pct = (n: number, total: number) => `${total ? Math.round((n / total) * 100) : 0}%`;
+const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((a, r) => a + (f(r) || 0), 0);
+
+/** A number with its percentage in small muted text. */
+function NumPct({ n, p, title }: { n: React.ReactNode; p: string; title?: string }) {
+  return <span title={title}>{n}<span className="ml-1 text-[10px] font-normal text-text-muted">({p})</span></span>;
+}
+
 export default function ReportsPage() {
   const router = useRouter();
   const { users, isManager } = useCrm();
@@ -40,6 +49,14 @@ export default function ReportsPage() {
 
   if (!data) return <Loading />;
   const k = data.kpis;
+  const stageTotal = sum(data.stages, (s) => s.count);
+  const sourceTotal = sum(data.sources, (s) => s.count);
+  const outcomeTotal = sum(data.callOutcomes, (c) => c.count);
+  const lostTotal = sum(data.lostReasons, (c) => c.count);
+  const T = team ? {
+    leads: sum(team, (r) => r.leadsAssigned), dnp: sum(team, (r) => r.dnpLeads), fu: sum(team, (r) => r.followUpLeads),
+    calls: sum(team, (r) => r.calls), talk: sum(team, (r) => r.talkTime),
+  } : null;
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -67,10 +84,10 @@ export default function ReportsPage() {
       {/* Revenue is shown to managers and admins only */}
       <div className={`grid grid-cols-2 sm:grid-cols-3 gap-4 ${isManager ? '2xl:grid-cols-6' : 'xl:grid-cols-5'}`}>
         <StatTile label="Leads" value={k.totalLeads} icon={<Users className="w-5 h-5" />} />
-        <StatTile label="Won" value={k.won} tone="green" icon={<Trophy className="w-5 h-5" />} />
+        <StatTile label="Won" value={k.won} sub={`${pct(k.won, k.totalLeads)} of leads`} tone="green" icon={<Trophy className="w-5 h-5" />} />
         <StatTile label="Conversion" value={`${k.conversionRate}%`} tone="purple" icon={<Percent className="w-5 h-5" />} />
         {isManager && <StatTile label="Revenue won" value={formatINR(k.wonValue)} tone="green" icon={<IndianRupee className="w-5 h-5" />} />}
-        <StatTile label="Calls" value={k.callsInRange} sub={`${k.connectedInRange} connected`} tone="blue" icon={<PhoneCall className="w-5 h-5" />} />
+        <StatTile label="Calls" value={k.callsInRange} sub={`${k.connectedInRange} connected (${pct(k.connectedInRange, k.callsInRange)})`} tone="blue" icon={<PhoneCall className="w-5 h-5" />} />
         <StatTile label="Talk time" value={formatDuration(k.talkTimeInRange)} tone="blue" icon={<Timer className="w-5 h-5" />} />
       </div>
 
@@ -89,16 +106,16 @@ export default function ReportsPage() {
                       <div className="text-[10px] text-text-muted capitalize">{r.role}</div>
                     </div>
                     <div className="text-right shrink-0">
-                      <div className="text-sm text-emerald-400 font-semibold tabular-nums">{r.won} won</div>
+                      <div className="text-sm text-emerald-400 font-semibold tabular-nums">{r.won} won<span className="ml-1 text-[10px] font-normal text-text-muted" title="Conversion">({r.conversionRate}%)</span></div>
                     </div>
                   </div>
                   <div className="grid grid-cols-3 gap-2 text-center">
                     {[
-                      { l: 'New leads', v: r.leadsAssigned },
-                      { l: 'DNP', v: r.dnpLeads },
-                      { l: 'Follow up', v: r.followUpLeads },
-                      { l: 'Connected / calls', v: `${r.connectedCalls} / ${r.calls}` },
-                      { l: 'Talk time', v: formatDuration(r.talkTime) },
+                      { l: 'New leads', v: <NumPct n={r.leadsAssigned} p={pct(r.leadsAssigned, T!.leads)} /> },
+                      { l: 'DNP', v: <NumPct n={r.dnpLeads} p={pct(r.dnpLeads, T!.dnp)} /> },
+                      { l: 'Follow up', v: <NumPct n={r.followUpLeads} p={pct(r.followUpLeads, T!.fu)} /> },
+                      { l: 'Connected / calls', v: <NumPct n={`${r.connectedCalls} / ${r.calls}`} p={pct(r.connectedCalls, r.calls)} /> },
+                      { l: 'Talk time', v: <NumPct n={formatDuration(r.talkTime)} p={pct(r.talkTime, T!.talk)} /> },
                       { l: 'Today / target', v: `${r.callsToday}${r.dailyCallTarget ? ` / ${r.dailyCallTarget}` : ''}`, cls: r.dailyCallTarget && r.callsToday < r.dailyCallTarget ? 'text-amber-400' : '' },
                     ].map((x) => (
                       <div key={x.l} className="rounded-lg bg-bg-primary/30 border border-border-faint py-1.5 px-1">
@@ -127,13 +144,13 @@ export default function ReportsPage() {
                     <tr key={r.userId} className="hover:bg-card-bg-hover cursor-pointer" onClick={() => setUser(r.userId)}>
                       <td className="py-3 px-4 text-text-muted">{i === 0 && r.won > 0 ? '🏆' : i + 1}</td>
                       <td className="py-3 px-4"><div className="text-text-primary font-medium">{r.name}</div><div className="text-[10px] text-text-muted capitalize">{r.role}</div></td>
-                      <td className="py-3 px-4 text-right tabular-nums">{r.leadsAssigned}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{r.dnpLeads}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{r.followUpLeads}</td>
-                      <td className="py-3 px-4 text-right tabular-nums text-emerald-400 font-semibold">{r.won}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{r.calls}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{r.connectedCalls}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{formatDuration(r.talkTime)}</td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={r.leadsAssigned} p={pct(r.leadsAssigned, T!.leads)} title="Share of the team's new leads" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={r.dnpLeads} p={pct(r.dnpLeads, T!.dnp)} title="Share of the team's DNP leads" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={r.followUpLeads} p={pct(r.followUpLeads, T!.fu)} title="Share of the team's follow-up leads" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap text-emerald-400 font-semibold"><NumPct n={r.won} p={`${r.conversionRate}%`} title="Conversion: won out of this agent's new leads" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={r.calls} p={pct(r.calls, T!.calls)} title="Share of the team's calls" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={r.connectedCalls} p={pct(r.connectedCalls, r.calls)} title="Connected out of this agent's calls" /></td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap"><NumPct n={formatDuration(r.talkTime)} p={pct(r.talkTime, T!.talk)} title="Share of the team's talk time" /></td>
                       <td className={`py-3 px-4 text-right tabular-nums ${r.dailyCallTarget && r.callsToday < r.dailyCallTarget ? 'text-amber-400' : ''}`}>{r.callsToday}{r.dailyCallTarget ? ` / ${r.dailyCallTarget}` : ''}</td>
                     </tr>
                   ))}
@@ -159,16 +176,16 @@ export default function ReportsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card title="Current pipeline by stage">
-          <BarList items={data.stages.map((s) => ({ label: s.name, value: s.count, color: s.color, sub: isManager && s.value ? formatINR(s.value) : undefined }))}
+          <BarList items={data.stages.map((s) => ({ label: s.name, value: s.count, color: s.color, sub: [pct(s.count, stageTotal), isManager && s.value ? formatINR(s.value) : ''].filter(Boolean).join(' · ') }))}
             onClick={(l) => router.push(`/leads?status=${encodeURIComponent(l)}`)} />
         </Card>
         <Card title="Source performance">
-          <BarList items={data.sources.map((s) => ({ label: s.source, value: s.count, sub: `${s.won} won · ${s.count ? Math.round((s.won / s.count) * 100) : 0}%` }))}
+          <BarList items={data.sources.map((s) => ({ label: s.source, value: s.count, sub: `${pct(s.count, sourceTotal)} · ${s.won} won (${pct(s.won, s.count)})` }))}
             onClick={(l) => router.push(`/leads?source=${encodeURIComponent(l)}`)} />
         </Card>
         <div className="space-y-6">
-          <Card title="Call outcomes"><BarList items={data.callOutcomes.map((c) => ({ label: c.outcome, value: c.count }))} emptyLabel="No calls in this period" /></Card>
-          <Card title="Lost reasons"><BarList items={data.lostReasons.map((c) => ({ label: c.reason, value: c.count }))} emptyLabel="No lost leads with a reason" /></Card>
+          <Card title="Call outcomes"><BarList items={data.callOutcomes.map((c) => ({ label: c.outcome, value: c.count, sub: pct(c.count, outcomeTotal) }))} emptyLabel="No calls in this period" /></Card>
+          <Card title="Lost reasons"><BarList items={data.lostReasons.map((c) => ({ label: c.reason, value: c.count, sub: pct(c.count, lostTotal) }))} emptyLabel="No lost leads with a reason" /></Card>
         </div>
       </div>
 

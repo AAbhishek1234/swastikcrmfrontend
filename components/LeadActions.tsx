@@ -4,10 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Phone, MessageCircle, Mail, CalendarPlus, UserPlus, Pencil, Clock } from 'lucide-react';
 import {
-  CRM_API, Lead, Template, Task, errMsg, toLocalInput, fromLocalInput,
+  CRM_API, Lead, Template, Task, errMsg, toLocalInput, fromLocalInput, toDateInput, fromDateInput, SURGERY_DATE_STAGE, whatsAppUrl, telUrl,
 } from '../lib/api';
 import { useCrm } from '../lib/store/store';
-import { Modal, Button, Field, Input, Textarea, Select, Tag } from './ui';
+import { Modal, Button, Field, Input, Textarea, Select, Tag, WhatsAppIcon } from './ui';
 
 const plusHours = (h: number) => toLocalInput(new Date(Date.now() + h * 3600000));
 const tomorrowAt = (hour: number) => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(hour, 0, 0, 0); return toLocalInput(d); };
@@ -66,6 +66,26 @@ export function PaymentModePicker({ options, value, onChange, required }: {
   );
 }
 
+/**
+ * Opens the user's own WhatsApp (app on phones, WhatsApp Web / Desktop on computers) with a chat to the
+ * lead's number, and notes it on the lead's timeline. The window opens first, inside the click, so
+ * browsers do not block it.
+ */
+export function openWhatsAppChat(lead: Pick<Lead, '_id' | 'phone'>, onLogged?: () => void) {
+  if (!lead.phone) { toast.error('No phone number on this lead'); return; }
+  window.open(whatsAppUrl(lead.phone), '_blank', 'noopener');
+  CRM_API.logActivity(lead._id, { type: 'whatsapp', message: 'Opened WhatsApp chat' }).then(() => onLogged?.()).catch(() => {});
+}
+
+/** Date of surgery, asked when a lead moves to "OPD Schedule". */
+export function SurgeryDateField({ value, onChange, required }: { value: string; onChange: (v: string) => void; required?: boolean }) {
+  return (
+    <Field label="Date of surgery" required={required} hint={required && !value ? 'Choose the surgery date to move this lead.' : undefined}>
+      <Input type="date" value={value} min={toDateInput(new Date())} onChange={(e) => onChange(e.target.value)} />
+    </Field>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Call: start + log outcome
 // ─────────────────────────────────────────────────────────────────────────────
@@ -79,20 +99,24 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
   const [notes, setNotes] = useState('');
   const [newStatus, setNewStatus] = useState('');
   const [payment, setPayment] = useState('');
+  const [surgery, setSurgery] = useState('');
   const [followUp, setFollowUp] = useState('');
   const [direction, setDirection] = useState('outbound');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setOutcome('Connected'); setNotes(''); setNewStatus(''); setPayment(lead.paymentMode || ''); setFollowUp(''); setDirection('outbound');
+    setOutcome('Connected'); setNotes(''); setNewStatus(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt)); setFollowUp(''); setDirection('outbound');
     setMinutes(startedAt ? String(Math.max(0, Math.round((Date.now() - startedAt) / 60000))) : '');
-  }, [open, startedAt, lead.paymentMode]);
+  }, [open, startedAt, lead.paymentMode, lead.surgeryAt]);
 
   // Moving the lead out of "New" (not closing it as lost) asks for the mode of payment.
   const movingCat = newStatus ? settings?.stages.find((s) => s.name === newStatus)?.category : undefined;
   const askPayment = !!newStatus && movingCat !== 'lost' && lead.leadStatus === 'New';
   const needsPayment = askPayment && !lead.paymentMode;
+  // Moving to "OPD Schedule" asks for the date of surgery
+  const askSurgery = newStatus === SURGERY_DATE_STAGE && lead.leadStatus !== SURGERY_DATE_STAGE;
+  const needsSurgery = askSurgery && !lead.surgeryAt;
 
   const save = async () => {
     setSaving(true);
@@ -103,6 +127,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
         notes, direction,
         newStatus: newStatus || undefined,
         paymentMode: askPayment && payment && payment !== lead.paymentMode ? payment : undefined,
+        surgeryAt: askSurgery && surgery && surgery !== toDateInput(lead.surgeryAt) ? fromDateInput(surgery) : undefined,
         nextFollowUpAt: fromLocalInput(followUp),
         activityId,
       });
@@ -116,7 +141,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
 
   return (
     <Modal open={open} onClose={onClose} title={`Log call — ${lead.name}`} subtitle={lead.phone} icon={<Phone className="w-4 h-4" />}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={needsPayment && !payment} onClick={save}>Save call</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={(needsPayment && !payment) || (needsSurgery && !surgery)} onClick={save}>Save call</Button></>}>
       <div className="space-y-4">
         <Field label="Outcome" required>
           <div className="flex flex-wrap gap-1.5">
@@ -144,6 +169,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
             options={(settings?.stages || []).map((s) => s.name).filter((n) => n !== lead.leadStatus && canSetStage(lead.leadStatus, n))} />
         </Field>
         {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
+        {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
         <Field label="Next follow-up">
           <FollowUpPicker value={followUp} onChange={setFollowUp} />
         </Field>
@@ -154,14 +180,22 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
 
 /** Starts a call (cloud telephony or phone dialer) and opens the outcome form. */
 export function useCallFlow(onSaved?: (lead: Lead) => void) {
+  const { settings } = useCrm();
   const [state, setState] = useState<{ lead: Lead; activityId?: string; startedAt: number } | null>(null);
+  const cloudCalling = !!settings?.meta?.integrations?.telephony?.enabled;
 
   const startCall = async (lead: Lead) => {
+    // No cloud calling: open the phone's dial pad right inside the click (no server round trip,
+    // so phones never block it and it opens at once). The outcome is logged later with "Log activity".
+    if (!cloudCalling) {
+      window.location.href = telUrl(lead.phone);
+      return;
+    }
     try {
       const r = await CRM_API.initiateCall(lead._id);
       if (r.provider === 'dialer') {
         // Phone dialer: only open the keypad. The outcome can be logged later with "Log a past call".
-        window.location.href = r.telLink || `tel:${lead.phone}`;
+        window.location.href = telUrl(lead.phone);
         return;
       }
       toast.success('Connecting… your phone will ring first');
@@ -223,8 +257,13 @@ export function MessageModal({ lead, channel, open, onClose, onSent }: {
     setSending(true);
     try {
       if (channel === 'whatsapp') {
-        const r = await CRM_API.sendWhatsApp(lead._id, { message });
-        if (r.link) window.open(r.link, '_blank');
+        // Open the tab now, inside the click: opening it after the server replies gets blocked as a pop-up
+        const win = window.open('', '_blank');
+        let r: { sent: boolean; link: string | null };
+        try { r = await CRM_API.sendWhatsApp(lead._id, { message }); } catch (err) { win?.close(); throw err; }
+        if (r.link && win) win.location.href = r.link;
+        else if (r.link) window.open(r.link, '_blank');
+        else win?.close();
         toast.success(r.sent ? 'WhatsApp sent' : 'Opened WhatsApp — logged on timeline');
       } else if (channel === 'email') {
         if (!subject.trim()) { setSending(false); return toast.error('Subject is required'); }
@@ -244,7 +283,7 @@ export function MessageModal({ lead, channel, open, onClose, onSent }: {
   };
 
   const title = { whatsapp: 'WhatsApp', email: 'Email', sms: 'SMS' }[channel];
-  const Icon = channel === 'email' ? Mail : MessageCircle;
+  const Icon = channel === 'email' ? Mail : channel === 'whatsapp' ? WhatsAppIcon : MessageCircle;
 
   return (
     <Modal open={open} onClose={onClose} title={`${title} — ${lead.name}`} subtitle={channel === 'email' ? lead.email : lead.phone} icon={<Icon className="w-4 h-4" />}
@@ -336,12 +375,21 @@ export function TaskModal({ open, onClose, onSaved, lead, task }: {
 
 const emptyLead = {
   name: '', phone: '', alternatePhone: '', email: '', city: '', state: '', address: '', age: '', gender: '',
-  source: 'Walk-in', service: '', referralAgent: '', campaignName: '', priority: 'Medium', dealValue: '',
+  source: 'Meta Ads', service: '', referralAgent: '', campaignName: '', priority: 'Medium', dealValue: '',
   diseaseCategory: '', diseaseName: '', appointmentType: '', appointmentAt: '', paymentMode: '', insuranceProvider: '',
   hospitalName: '', doctorName: '', surgeryAt: '',
   tags: [] as string[], assignedUser: '', nextFollowUpAt: '', customFields: {} as Record<string, string>,
 };
 type LeadForm = typeof emptyLead;
+
+/** 10-digit Indian mobile number; "+91", a leading 0, spaces and dashes are ignored. */
+const isTenDigitPhone = (raw: string) => {
+  let d = raw.replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return d.length === 10;
+};
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const leadToForm = (lead: Lead): LeadForm => ({
   name: lead.name, phone: lead.phone, alternatePhone: lead.alternatePhone || '', email: lead.email || '',
@@ -406,6 +454,7 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
   const diseaseOptions = catalog.find((g) => g.category === form.diseaseCategory)?.diseases || [];
   const doctors = (settings?.doctors || []).filter((d) => !form.hospitalName || !d.hospital || d.hospital === form.hospitalName);
   const needsInsurer = /insurance/i.test(form.paymentMode);
+  const isNew = !lead;
 
   const pickService = (service: string) => setForm((f) => ({
     ...f, service,
@@ -419,7 +468,12 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
 
   const save = async () => {
     if (!form.name.trim() || !form.phone.trim()) return toast.error('Name and phone are required');
+    // New leads only: an old lead can still be edited without these
+    if (isNew && !isTenDigitPhone(form.phone)) return toast.error('Phone number must be 10 digits');
+    if (isNew && form.alternatePhone.trim() && !isTenDigitPhone(form.alternatePhone)) return toast.error('Alternate number must be 10 digits');
+    if (form.email.trim() && !EMAIL_RE.test(form.email.trim())) return toast.error('Enter a valid email');
     if (!form.city.trim()) return toast.error('City is required');
+    if (isNew && !form.hospitalName.trim()) return toast.error('Hospital name is required');
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
@@ -460,13 +514,15 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
       <div className="space-y-6">
         <FormSection title="Patient details">
           <Field label="Full name" required><Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Rajesh Kumar" /></Field>
-          <Field label="Phone" required><Input type="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="e.g. 9876543210" /></Field>
+          <Field label="Phone" required error={isNew && form.phone && !isTenDigitPhone(form.phone) ? 'Enter a 10-digit mobile number' : undefined}>
+            <Input type="tel" inputMode="numeric" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="e.g. 9876543210" />
+          </Field>
           <div className="grid grid-cols-2 gap-4 min-w-0">
             <Field label="Age"><Input type="number" min={0} max={120} value={form.age} onChange={(e) => set('age', e.target.value)} placeholder="e.g. 45" /></Field>
             <Field label="Gender"><Select value={form.gender} onChange={(e) => set('gender', e.target.value)} placeholder="—" options={['Male', 'Female', 'Other']} /></Field>
           </div>
-          <Field label="Alternate number"><Input type="tel" value={form.alternatePhone} onChange={(e) => set('alternatePhone', e.target.value)} /></Field>
-          <Field label="Email"><Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} /></Field>
+          <Field label="Alternate number" error={isNew && form.alternatePhone && !isTenDigitPhone(form.alternatePhone) ? 'Enter a 10-digit mobile number' : undefined}><Input type="tel" inputMode="numeric" value={form.alternatePhone} onChange={(e) => set('alternatePhone', e.target.value)} /></Field>
+          <Field label="Email"><Input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="e.g. patient@gmail.com" /></Field>
           <Field label="City" required><Input value={form.city} onChange={(e) => set('city', e.target.value)} placeholder="e.g. Delhi" /></Field>
           <Field label="State"><Input value={form.state} onChange={(e) => set('state', e.target.value)} /></Field>
           <Field label="Address"><Input value={form.address} onChange={(e) => set('address', e.target.value)} /></Field>
@@ -517,7 +573,7 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
         </FormSection>
 
         <FormSection title="Doctor details">
-          <Field label="Name of hospital">
+          <Field label="Name of hospital" required={isNew}>
             <Input list="lead-hospitals" value={form.hospitalName} onChange={(e) => set('hospitalName', e.target.value)} placeholder="Partner hospital" />
             <datalist id="lead-hospitals">{(settings?.hospitals || []).map((h) => <option key={h} value={h} />)}</datalist>
           </Field>
@@ -579,7 +635,7 @@ export function QuickContact({ lead, onCall, onWhatsApp }: { lead: Lead; onCall:
   return (
     <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
       <button title="Call" onClick={() => onCall(lead)} className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"><Phone className="w-3.5 h-3.5" /></button>
-      <button title="WhatsApp" onClick={() => onWhatsApp(lead)} className="p-1.5 rounded-lg text-green-400 hover:bg-green-500/10 cursor-pointer"><MessageCircle className="w-3.5 h-3.5" /></button>
+      <button title={`Open WhatsApp chat with ${lead.phone}`} onClick={() => onWhatsApp(lead)} className="p-1.5 rounded-lg text-[#25D366] hover:bg-[#25D366]/10 cursor-pointer"><WhatsAppIcon className="w-4 h-4" /></button>
     </div>
   );
 }

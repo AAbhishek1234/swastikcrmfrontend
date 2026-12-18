@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { Phone, Copy, Save, X, Paperclip, FileAudio } from 'lucide-react';
-import { CRM_API, Lead, Activity, errMsg, toLocalInput, fromLocalInput, timeAgo, formatDateTime } from '../lib/api';
+import { CRM_API, Lead, Activity, errMsg, toLocalInput, fromLocalInput, timeAgo, formatDateTime, telUrl } from '../lib/api';
 import { useCrm } from '../lib/store/store';
 import { Button, Textarea, Select } from './ui';
 import { FollowUpPicker } from './LeadActions';
@@ -207,14 +207,14 @@ export function QuickRemark({ lead, onSaved, children, openOnHover = true }: {
 
             <div className="flex items-center gap-2 bg-bg-primary/60 border border-border-faint rounded-xl px-3 py-2">
               <Phone className="w-4 h-4 text-emerald-500 shrink-0" />
-              <a href={`tel:${lead.phone}`} className="text-base font-semibold tracking-wide !text-text-primary flex-1">{lead.phone}</a>
+              <a href={telUrl(lead.phone)} className="text-base font-semibold tracking-wide !text-text-primary flex-1">{lead.phone}</a>
               <button type="button" onClick={copyPhone} title="Copy number" aria-label="Copy number" className="p-1 rounded-lg text-text-muted hover:text-gold cursor-pointer"><Copy className="w-3.5 h-3.5" /></button>
             </div>
-            {lead.alternatePhone && <div className="text-[11px] text-text-muted -mt-1.5 pl-1">Alt: <a href={`tel:${lead.alternatePhone}`} className="!text-text-secondary">{lead.alternatePhone}</a></div>}
+            {lead.alternatePhone && <div className="text-[11px] text-text-muted -mt-1.5 pl-1">Alt: <a href={telUrl(lead.alternatePhone)} className="!text-text-secondary">{lead.alternatePhone}</a></div>}
 
             <div className="text-[11px] rounded-xl border border-dashed border-border-subtle">
               <div className="flex items-center justify-between px-3 pt-2 pb-1">
-                <span className="text-text-muted uppercase tracking-wide text-[10px]">All remarks</span>
+                <span className="text-text-muted uppercase tracking-wide text-[10px]">Note</span>
                 {remarks && remarks.length > 0 && <span className="text-[10px] text-text-faint">{remarks.length}</span>}
               </div>
               {remarks === null ? <div className="px-3 pb-2 text-text-faint">Loading…</div>

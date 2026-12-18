@@ -5,24 +5,24 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import {
-  ArrowLeft, Phone, MessageCircle, Mail, MessageSquare, CalendarPlus, Pencil, Trash2, MapPin, Building2,
+  ArrowLeft, Phone, Mail, MessageSquare, CalendarPlus, Pencil, Trash2, MapPin, Building2,
   PhoneIncoming, PhoneOutgoing, FileText, FileAudio, Play, Upload, Download, Eye, StickyNote, Handshake, Footprints,
   UserCheck, Flag, Paperclip, ListChecks, History, Sparkles, X, Check, ClipboardEdit, Eye as EyeIcon, Hospital, Hash, Trophy, Lock, Wallet,
 } from 'lucide-react';
 import {
-  CRM_API, Lead, Activity, Task, LeadFile, errMsg, formatDateTime, formatDuration, formatINR, timeAgo, fromLocalInput,
+  CRM_API, Lead, Activity, Task, LeadFile, errMsg, formatDateTime, formatDuration, formatINR, timeAgo, fromLocalInput, toDateInput, fromDateInput, formatSurgeryDate, SURGERY_DATE_STAGE, telUrl,
 } from '../../../../lib/api';
 import { useCrm } from '../../../../lib/store/store';
 import {
-  Button, Card, Loading, StageBadge, PriorityBadge, Tag, Tabs, Modal, Field, Select, Textarea, Input, Avatar, Empty, cx,
+  Button, Card, Loading, StageBadge, PriorityBadge, Tag, Tabs, Modal, Field, Select, Textarea, Input, Avatar, Empty, cx, WhatsAppIcon, WHATSAPP_GREEN,
 } from '../../../../components/ui';
-import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel, PaymentModePicker } from '../../../../components/LeadActions';
+import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel, PaymentModePicker, SurgeryDateField, openWhatsAppChat } from '../../../../components/LeadActions';
 import { Attachments } from '../../../../components/Attachments';
 import TaskRow from '../../../../components/TaskRow';
 
 const ACTIVITY_META: Record<string, { icon: React.ElementType; color: string; label: string }> = {
   call: { icon: Phone, color: 'text-emerald-400 bg-emerald-500/10', label: 'Call' },
-  whatsapp: { icon: MessageCircle, color: 'text-green-400 bg-green-500/10', label: 'WhatsApp' },
+  whatsapp: { icon: WhatsAppIcon, color: 'text-[#25D366] bg-[#25D366]/10', label: 'WhatsApp' },
   email: { icon: Mail, color: 'text-sky-400 bg-sky-500/10', label: 'Email' },
   sms: { icon: MessageSquare, color: 'text-indigo-400 bg-indigo-500/10', label: 'SMS' },
   meeting: { icon: Handshake, color: 'text-purple-400 bg-purple-500/10', label: 'Consultation' },
@@ -59,7 +59,9 @@ type TabKey = 'timeline' | 'notes' | 'tasks' | 'files';
 export default function LeadProfilePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { settings, users, isManager, stageCategory, canSetStage, canCloseFrom } = useCrm();
+  const { settings, users, user, isManager, stageCategory, canSetStage, canCloseFrom } = useCrm();
+  // Notes are written under this name (same as the server's author name)
+  const myName = user?.name || user?.username || '';
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [error, setError] = useState('');
@@ -118,10 +120,10 @@ export default function LeadProfilePage() {
   const currentIdx = openStages.findIndex((s) => s.name === lead.leadStatus);
   const category = stageCategory(lead.leadStatus);
 
-  const changeStage = async (status: string, comment: string, lostReason?: string, paymentMode?: string) => {
+  const changeStage = async (status: string, comment: string, lostReason?: string, paymentMode?: string, surgeryAt?: string) => {
     setBusy(true);
     try {
-      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason, paymentMode);
+      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason, paymentMode, surgeryAt);
       setLead(updated); loadTimeline(); loadTasks();
       toast.success(`Moved to ${status}`);
       setStageChange(null);
@@ -167,7 +169,8 @@ export default function LeadProfilePage() {
   const calls = timeline.filter((a) => a.type === 'call' && a.outcome !== 'Initiated');
   const lastCall = calls[0];
   // Only admins edit lead details; sales executives just call, remark and set follow-ups
-  const editBtn = isManager ? <button onClick={() => setEditOpen(true)} className="text-xs text-gold cursor-pointer">Edit</button> : undefined;
+  // Admins and agents can edit lead details; only admins can delete
+  const editBtn = <button onClick={() => setEditOpen(true)} className="text-xs text-gold cursor-pointer">Edit</button>;
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
@@ -188,6 +191,11 @@ export default function LeadProfilePage() {
                   <Wallet className="w-3 h-3" />{lead.paymentMode}
                 </span>
               )}
+              {lead.surgeryAt && (
+                <span title="Date of surgery" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-teal-500/30 bg-teal-500/10 text-teal-600 text-[11px] font-medium">
+                  <Hospital className="w-3 h-3" />Surgery {formatSurgeryDate(lead.surgeryAt)}
+                </span>
+              )}
               {(lead.enquiryCount || 1) > 1 && <span className="text-[11px] text-amber-400">{lead.enquiryCount} enquiries</span>}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-text-muted">
@@ -201,7 +209,7 @@ export default function LeadProfilePage() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs sm:text-sm text-text-secondary">
-              <a href={`tel:${lead.phone}`} className="flex items-center gap-1.5 !text-text-secondary hover:!text-gold"><Phone className="w-3.5 h-3.5" />{lead.phone}</a>
+              <a href={telUrl(lead.phone)} className="flex items-center gap-1.5 !text-text-secondary hover:!text-gold"><Phone className="w-3.5 h-3.5" />{lead.phone}</a>
               {lead.email && <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 !text-text-secondary hover:!text-gold break-all"><Mail className="w-3.5 h-3.5" />{lead.email}</a>}
               {lead.city && <span className="flex items-center gap-1.5"><MapPin className="w-3.5 h-3.5" />{lead.city}</span>}
               {lead.hospitalName && <span className="flex items-center gap-1.5"><Hospital className="w-3.5 h-3.5" />{lead.hospitalName}</span>}
@@ -212,12 +220,19 @@ export default function LeadProfilePage() {
           {/* Phones: a 4-column grid of icon-over-label buttons; larger screens: one wrapping row */}
           <div className="grid grid-cols-4 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap">
             <Button variant="success" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => startCall(lead)}><Phone className="w-4 h-4" />Call</Button>
-            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('whatsapp')}><MessageCircle className="w-4 h-4 text-green-400" />WhatsApp</Button>
+            {/* WhatsApp opens the chat straight away; the small corner button sends a template instead */}
+            <div className="relative flex">
+              <Button className="w-full max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:pr-5" onClick={() => openWhatsAppChat(lead, loadTimeline)} title={`Open WhatsApp chat with ${lead.phone}`}><WhatsAppIcon className={WHATSAPP_GREEN} />WhatsApp</Button>
+              <button type="button" onClick={() => setMsg('whatsapp')} title="Send a WhatsApp template" aria-label="Send a WhatsApp template"
+                className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full border border-border-subtle bg-card-bg shadow-sm flex items-center justify-center text-[#25D366] hover:border-[#25D366] hover:bg-[#25D366]/10 cursor-pointer">
+                <FileText className="w-3 h-3" />
+              </button>
+            </div>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('email')} disabled={!lead.email} title={lead.email ? '' : 'No email on this lead'}><Mail className="w-4 h-4 text-sky-400" />Email</Button>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('sms')}><MessageSquare className="w-4 h-4 text-indigo-400" />SMS</Button>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setTaskModal({ open: true })}><CalendarPlus className="w-4 h-4" />Follow-up</Button>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setActivityOpen(true)}><ClipboardEdit className="w-4 h-4" /><span className="sm:hidden">Activity</span><span className="hidden sm:inline">Log activity</span></Button>
-            {isManager && <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>}
+            <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>
             {isManager && <Button variant="ghost" onClick={deleteLead} aria-label="Delete lead" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle hover:!text-rose-400"><Trash2 className="w-4 h-4" /><span className="sm:hidden">Delete</span></Button>}
           </div>
         </div>
@@ -355,7 +370,7 @@ export default function LeadProfilePage() {
                   onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addNote(); }} />
                 <Button variant="primary" className="self-end sm:self-auto" onClick={addNote} disabled={!noteText.trim()}>Add note</Button>
               </div>
-              <NotesList lead={lead} canEdit={isManager} onChange={(l) => { setLead(l); loadTimeline(); }} />
+              <NotesList lead={lead} canEdit={(n) => isManager || n.author === myName} canDelete={isManager} onChange={(l) => { setLead(l); loadTimeline(); }} />
             </Card>
           )}
 
@@ -468,7 +483,7 @@ export default function LeadProfilePage() {
               ['Name of disease', lead.diseaseName],
               ['Type of appointment', lead.appointmentType],
               ['Date of appointment', lead.appointmentAt ? formatDateTime(lead.appointmentAt) : ''],
-              ['Date of surgery', lead.surgeryAt ? formatDateTime(lead.surgeryAt) : ''],
+              ['Date of surgery', formatSurgeryDate(lead.surgeryAt)],
               ['Mode of payment', lead.paymentMode],
               ['Insurance', isManager ? lead.insuranceProvider : ''],
               ['Estimated value', isManager && lead.dealValue ? formatINR(lead.dealValue) : ''],
@@ -526,7 +541,7 @@ export default function LeadProfilePage() {
 
 function StageChangeModal({ lead, to, lost, lostReasons, paymentModes, busy, onClose, onConfirm }: {
   lead: Lead; to: string; lost: boolean; lostReasons: string[]; paymentModes: string[]; busy: boolean; onClose: () => void;
-  onConfirm: (s: string, c: string, r?: string, p?: string) => void;
+  onConfirm: (s: string, c: string, r?: string, p?: string, surgeryAt?: string) => void;
 }) {
   const [comment, setComment] = useState('');
   const [reason, setReason] = useState('');
@@ -534,13 +549,19 @@ function StageChangeModal({ lead, to, lost, lostReasons, paymentModes, busy, onC
   // Mode of payment is asked only when the lead leaves "New" (not when closing it as lost)
   const askPayment = !lost && lead.leadStatus === 'New';
   const needsPayment = askPayment && !lead.paymentMode;
-  const blocked = needsPayment && !payment;
+  // Moving to "OPD Schedule" asks for the date of surgery
+  const [surgery, setSurgery] = useState(toDateInput(lead.surgeryAt));
+  const askSurgery = to === SURGERY_DATE_STAGE;
+  const needsSurgery = askSurgery && !lead.surgeryAt;
+  const blocked = (needsPayment && !payment) || (needsSurgery && !surgery);
+  const newSurgery = askSurgery && surgery && surgery !== toDateInput(lead.surgeryAt) ? fromDateInput(surgery) : undefined;
   return (
     <Modal open onClose={onClose} size="sm" title={`Move to ${to}`} subtitle={`${lead.name} · currently ${lead.leadStatus}`}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={blocked}
-        onClick={() => onConfirm(to, comment, reason || undefined, askPayment && payment && payment !== lead.paymentMode ? payment : undefined)}>Confirm</Button></>}>
+        onClick={() => onConfirm(to, comment, reason || undefined, askPayment && payment && payment !== lead.paymentMode ? payment : undefined, newSurgery)}>Confirm</Button></>}>
       <div className="space-y-4">
         {askPayment && <PaymentModePicker options={paymentModes} value={payment} onChange={setPayment} required={needsPayment} />}
+        {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
         {lost && <Field label="Lost reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Choose a reason" options={lostReasons} /></Field>}
         <Field label="Comment"><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Why is the stage changing?" /></Field>
       </div>
@@ -583,7 +604,10 @@ function ActivityModal({ open, lead, onClose, onSaved }: { open: boolean; lead: 
 /** Call recordings and other audio files (some phones send them without an audio type). */
 const isAudio = (f: LeadFile) => /^audio\//.test(f.mimeType) || /\.(mp3|m4a|wav|amr|aac|ogg|opus|3gp)$/i.test(f.originalName);
 
-function NotesList({ lead, onChange, canEdit }: { lead: Lead; onChange: (l: Lead) => void; canEdit: boolean }) {
+// Admins edit and delete any note; agents edit only their own notes and delete none
+function NotesList({ lead, onChange, canEdit, canDelete }: {
+  lead: Lead; onChange: (l: Lead) => void; canEdit: (n: Lead['notes'][number]) => boolean; canDelete: boolean;
+}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   const notes = [...lead.notes].reverse();
@@ -594,10 +618,10 @@ function NotesList({ lead, onChange, canEdit }: { lead: Lead; onChange: (l: Lead
         <div key={n._id} className="bg-bg-primary/30 border border-border-faint p-3 rounded-xl text-xs">
           <div className="flex justify-between items-start gap-2 text-[10px] text-text-muted mb-1">
             <span><span className="font-semibold text-gold">{n.author}</span> · {formatDateTime(n.createdAt)}{n.updatedAt && ' (edited)'}</span>
-            {canEdit && editing !== n._id && (
+            {(canEdit(n) || canDelete) && editing !== n._id && (
               <span className="flex gap-3 shrink-0">
-                <button aria-label="Edit note" onClick={() => { setEditing(n._id!); setText(n.message); }} className="hover:text-gold cursor-pointer"><Pencil className="w-3 h-3" /></button>
-                <button aria-label="Delete note" onClick={async () => { try { onChange(await CRM_API.deleteLeadNote(lead._id, n._id!)); } catch (e) { toast.error(errMsg(e)); } }} className="hover:text-rose-400 cursor-pointer"><Trash2 className="w-3 h-3" /></button>
+                {canEdit(n) && <button aria-label="Edit note" onClick={() => { setEditing(n._id!); setText(n.message); }} className="hover:text-gold cursor-pointer"><Pencil className="w-3 h-3" /></button>}
+                {canDelete && <button aria-label="Delete note" onClick={async () => { try { onChange(await CRM_API.deleteLeadNote(lead._id, n._id!)); } catch (e) { toast.error(errMsg(e)); } }} className="hover:text-rose-400 cursor-pointer"><Trash2 className="w-3 h-3" /></button>}
               </span>
             )}
           </div>
