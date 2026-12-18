@@ -112,7 +112,7 @@ function CallsDone({ user }: { user: string }) {
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-full sm:w-auto min-w-0">
-          <Tabs<Range> value={range} onChange={setRange} tabs={[
+          <Tabs<Range> phoneGrid value={range} onChange={setRange} tabs={[
             { value: 'today', label: 'Today' },
             { value: 'yesterday', label: 'Yesterday' },
             { value: 'week', label: 'Last 7 days' },
@@ -219,7 +219,7 @@ function NextFollowUps({ user }: { user: string }) {
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="w-full sm:w-auto min-w-0">
-          <Tabs<View> value={view} onChange={setView} tabs={[
+          <Tabs<View> phoneGrid value={view} onChange={setView} tabs={[
             { value: 'today', label: `Today (${counts.today})` },
             { value: 'overdue', label: `Overdue (${counts.overdue})` },
             { value: 'upcoming', label: `Upcoming (${counts.upcoming})` },

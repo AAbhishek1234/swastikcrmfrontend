@@ -6,8 +6,10 @@ import { toast } from 'sonner';
 import { Check, Clock, Pencil, Trash2, CheckCircle2 } from 'lucide-react';
 import { CRM_API, Task, errMsg, formatDateTime, timeAgo, fromLocalInput } from '../lib/api';
 import { Button, Input, cx } from './ui';
+import { useCrm } from '../lib/store/store';
 
 export default function TaskRow({ task, onChanged, onEdit, showLead }: { task: Task; onChanged: () => void; onEdit: () => void; showLead?: boolean }) {
+  const { isManager } = useCrm(); // only admins delete follow-ups; agents complete or reschedule them
   const [completing, setCompleting] = useState(false);
   const [outcome, setOutcome] = useState('');
   const [next, setNext] = useState('');
@@ -45,10 +47,12 @@ export default function TaskRow({ task, onChanged, onEdit, showLead }: { task: T
         {task.status === 'Pending' && (
           <div className="flex shrink-0 -mr-2 sm:mr-0">
             <Button size="sm" variant="ghost" aria-label="Edit task" className="max-sm:px-2" onClick={onEdit}><Pencil className="w-3.5 h-3.5" /></Button>
+            {isManager && (
             <Button size="sm" variant="ghost" aria-label="Delete task" className="max-sm:px-2 hover:!text-rose-400"
               onClick={async () => { if (!confirm('Delete this task?')) return; try { await CRM_API.deleteTask(task._id); onChanged(); } catch (e) { toast.error(errMsg(e)); } }}>
               <Trash2 className="w-3.5 h-3.5" />
             </Button>
+            )}
           </div>
         )}
       </div>

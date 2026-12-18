@@ -22,11 +22,21 @@ export const useCrm = () => {
   const settings = useAppSelector((s) => s.crm.settings);
   const users = useAppSelector((s) => s.crm.users);
   const user = useAppSelector((s) => s.auth.user);
-  const isManager = user?.role === 'admin' || user?.role === 'manager';
+  // Only two roles now: admin (all powers) and agent. `isManager` is kept as the name used across the pages.
+  const isManager = user?.role === 'admin';
   const isAdmin = user?.role === 'admin';
   const stageColor = (name: string) => settings?.stages.find((s) => s.name === name)?.color || '#71717A';
   const stageCategory = (name: string) => settings?.stages.find((s) => s.name === name)?.category || 'open';
-  /** Only managers confirm a sale: agents cannot move a lead into, or out of, a "won" stage. */
-  const canSetStage = (from: string, to: string) => isManager || (stageCategory(to) !== 'won' && stageCategory(from) !== 'won');
-  return { settings, users, user, isManager, isAdmin, stageColor, stageCategory, canSetStage };
+  /** Closed Won / Closed Lost appear only once a lead has reached "Interested" (the server checks this too). */
+  const isGatedClose = (to: string) => stageCategory(to) === 'won' || to === 'Closed Lost';
+  const tooEarlyToClose = (from: string) => {
+    const open = (settings?.stages || []).filter((s) => s.category === 'open');
+    const i = open.findIndex((s) => s.name === 'Interested');
+    return i > 0 && open.slice(0, i).some((s) => s.name === from);
+  };
+  const canCloseFrom = (from: string, to: string) => !isGatedClose(to) || !tooEarlyToClose(from);
+  /** Only admins confirm a sale. Once a lead is won its stage is locked for everyone (the server checks this too). */
+  const canSetStage = (from: string, to: string) => canCloseFrom(from, to) && stageCategory(from) !== 'won'
+    && (isManager || stageCategory(to) !== 'won');
+  return { settings, users, user, isManager, isAdmin, stageColor, stageCategory, canSetStage, canCloseFrom };
 };

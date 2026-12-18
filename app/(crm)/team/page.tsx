@@ -54,7 +54,7 @@ export default function TeamPage() {
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs flex-1 min-w-[200px]">Admins manage everything · Managers see all leads and the team · Agents see only leads assigned to them.</p>
+        <p className="text-xs flex-1 min-w-[200px]">Admins manage everything: all leads, the team, reports and settings · Agents see only leads assigned to them.</p>
         <Button variant="primary" onClick={() => open()}><UserPlus className="w-4 h-4" />Add user</Button>
       </div>
       <Card bodyClassName="p-0">
@@ -95,7 +95,7 @@ export default function TeamPage() {
         </ul>
 
         {/* Tablet and desktop: table */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden md:block table-scroll">
           <table className="w-full text-sm text-left">
             <thead>
               <tr className="border-b border-border-subtle text-[11px] uppercase text-text-muted tracking-wider bg-bg-secondary/40">
@@ -146,7 +146,7 @@ export default function TeamPage() {
           <Field label="Mobile" hint="Used for click-to-call bridging"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
           <Field label="Role">
             <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
-              options={[{ value: 'agent', label: 'Agent' }, { value: 'manager', label: 'Manager' }, ...(isAdmin ? [{ value: 'admin', label: 'Admin' }] : [])]} />
+              options={[{ value: 'agent', label: 'Agent' }, ...(isAdmin ? [{ value: 'admin', label: 'Admin' }] : [])]} />
           </Field>
           <Field label="Daily call target"><Input type="number" min={0} value={form.dailyCallTarget} onChange={(e) => setForm({ ...form, dailyCallTarget: e.target.value })} /></Field>
           <Field label={modal.user ? 'New password (optional)' : 'Password'} required={!modal.user} className="sm:col-span-2">

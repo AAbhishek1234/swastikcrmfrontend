@@ -35,6 +35,8 @@ export const verifySession = createAsyncThunk<UserState, void, { rejectValue: st
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      // Outside the office network: the CRM layout sends the user to /login, which explains why
+      if (err?.error?.details?.code === 'OFFICE_NETWORK_ONLY') sessionStorage.setItem('crm-network-blocked', '1');
       return rejectWithValue(err?.error?.message || 'Session invalid');
     }
 

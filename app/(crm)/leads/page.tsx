@@ -171,7 +171,7 @@ export default function LeadsPage() {
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-text-muted" />
           <Input value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name, phone, lead ID, disease, doctor, hospital..." className="pl-10 py-2.5" />
         </div>
-        <Select className="flex-1 sm:flex-none sm:w-44 py-2.5" value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} />
+        <Select className="flex-1 min-w-[9rem] sm:flex-none sm:w-44 py-2.5" value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} />
         <Button onClick={() => setShowFilters(!showFilters)} className={activeCount ? 'border-gold text-gold' : ''}>
           <SlidersHorizontal className="w-4 h-4" />Filters{activeCount ? ` (${activeCount})` : ''}
         </Button>
@@ -238,8 +238,8 @@ export default function LeadsPage() {
         </div>
       )}
 
-      {/* Bulk bar */}
-      {selected.size > 0 && (
+      {/* Bulk bar (admins only) */}
+      {isManager && selected.size > 0 && (
         <div className="sticky top-20 lg:top-24 z-10 bg-bg-secondary border border-gold/40 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2 shadow-xl">
           <span className="text-sm text-gold font-semibold mr-2">{selected.size} selected</span>
           {isManager && <Button size="sm" onClick={() => setBulk({ action: 'assign', value: '' })}><Users className="w-3.5 h-3.5" />Assign</Button>}
@@ -255,7 +255,7 @@ export default function LeadsPage() {
       <div className="bg-card-bg border border-border-subtle rounded-2xl overflow-hidden">
         {/* Phone: card list */}
         <div className="md:hidden">
-          {!loading && leads.length > 0 && (
+          {isManager && !loading && leads.length > 0 && (
             <label className="flex items-center gap-2 px-4 py-2.5 border-b border-border-subtle bg-bg-secondary/40 text-[11px] uppercase text-text-muted tracking-wider cursor-pointer">
               <input type="checkbox" className="accent-gold" checked={allOnPage} onChange={toggleAll} aria-label="Select all" />
               Select all on page
@@ -270,9 +270,11 @@ export default function LeadsPage() {
               {leads.map((l) => (
                 <li key={l._id} onClick={() => router.push(`/leads/${l._id}`)}
                   className={`flex gap-3 px-4 py-3.5 active:bg-card-bg-hover cursor-pointer ${selected.has(l._id) ? 'bg-gold/5' : ''}`}>
-                  <div className="pt-0.5" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" className="accent-gold w-4 h-4" checked={selected.has(l._id)} onChange={() => toggle(l._id)} aria-label={`Select ${l.name}`} />
-                  </div>
+                  {isManager && (
+                    <div className="pt-0.5" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" className="accent-gold w-4 h-4" checked={selected.has(l._id)} onChange={() => toggle(l._id)} aria-label={`Select ${l.name}`} />
+                    </div>
+                  )}
                   <div className="flex-1 min-w-0 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -315,14 +317,14 @@ export default function LeadsPage() {
         </div>
 
         {/* Tablet and desktop: table */}
-        <div className="hidden md:block overflow-x-auto pb-3 [scrollbar-width:thin]">
+        <div className="hidden md:block table-scroll">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-border-subtle bg-bg-secondary text-[11px] uppercase text-text-muted tracking-wider whitespace-nowrap">
                 {/* Patient column stays pinned on the left while the rest scrolls */}
                 <th className="py-3 pl-4 pr-3 font-semibold sticky left-0 z-[1] bg-bg-secondary shadow-[1px_0_0_var(--border-subtle)]">
                   <div className="flex items-center gap-3">
-                    <input type="checkbox" className="accent-gold" checked={allOnPage} onChange={toggleAll} aria-label="Select all" />
+                    {isManager && <input type="checkbox" className="accent-gold" checked={allOnPage} onChange={toggleAll} aria-label="Select all" />}
                     Patient
                   </div>
                 </th>
@@ -344,7 +346,7 @@ export default function LeadsPage() {
                 <tr key={l._id} onClick={() => router.push(`/leads/${l._id}`)} className={`group hover:bg-card-bg-hover cursor-pointer ${selected.has(l._id) ? 'bg-gold/5' : ''}`}>
                   <td className="py-3 pl-4 pr-3 sticky left-0 z-[1] bg-bg-secondary group-hover:bg-bg-primary shadow-[1px_0_0_var(--border-subtle)] min-w-[220px] max-w-[260px]">
                     <div className="flex items-start gap-3">
-                      <input type="checkbox" className="accent-gold mt-1" checked={selected.has(l._id)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(l._id)} aria-label={`Select ${l.name}`} />
+                      {isManager && <input type="checkbox" className="accent-gold mt-1" checked={selected.has(l._id)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(l._id)} aria-label={`Select ${l.name}`} />}
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <QuickRemark lead={l} onSaved={mergeLead}>

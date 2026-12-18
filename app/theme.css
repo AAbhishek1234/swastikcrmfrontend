@@ -89,7 +89,15 @@ a:hover {
 }
 
 /* ── Scrollbar ─────────────────────────────────────────────────────────── */
-::-webkit-scrollbar       { width: 8px; }
+::-webkit-scrollbar       { width: 8px; height: 6px; } /* height: sideways scrollbars stay thin */
+/* Sideways strips (tabs, chips) that scroll by swipe without showing a bar */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 ::-webkit-scrollbar-track { background: var(--bg-primary); }
 ::-webkit-scrollbar-thumb { background: var(--color-gold); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-gold-light); }
+/* Wide tables inside cards: the sideways scrollbar sits a little below the last row and
+   away from the card's rounded corners instead of touching them */
+.table-scroll { overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; }
+.table-scroll::-webkit-scrollbar-track { background: transparent; margin: 0 16px; }
+.table-scroll::-webkit-scrollbar-thumb { border-radius: 999px; }

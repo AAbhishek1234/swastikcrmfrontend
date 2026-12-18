@@ -3,21 +3,22 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { Plus, Trash2, ArrowUp, ArrowDown, Save, Pencil, CheckCircle2, XCircle, Copy } from 'lucide-react';
-import { CRM_API, Settings, Stage, CustomField, Template, DiseaseGroup, Doctor, errMsg, BACKEND_BASE_URL } from '../../../lib/api';
+import { CRM_API, Settings, OfficeNetwork, Stage, CustomField, Template, DiseaseGroup, Doctor, errMsg, BACKEND_BASE_URL } from '../../../lib/api';
 import { useCrm, useAppDispatch } from '../../../lib/store/store';
 import { setSettings } from '../../../lib/store/slices/crmSlice';
 import { Button, Card, Field, Input, Select, Textarea, Tabs, Modal, Tag, Empty, cx } from '../../../components/ui';
 
-type TabKey = 'pipeline' | 'eyecare' | 'lists' | 'fields' | 'assign' | 'templates' | 'integrations';
+type TabKey = 'pipeline' | 'eyecare' | 'lists' | 'fields' | 'assign' | 'templates' | 'integrations' | 'network';
 
 const SETTINGS_TABS: { value: TabKey; label: string }[] = [
   { value: 'pipeline', label: 'Pipeline stages' },
   { value: 'eyecare', label: 'Eye care' },
-  { value: 'lists', label: 'Sources, tags & reasons' },
+  { value: 'lists', label: 'Sources & tags' },
   { value: 'fields', label: 'Custom fields' },
   { value: 'assign', label: 'Lead distribution' },
-  { value: 'templates', label: 'Message templates' },
+  { value: 'templates', label: 'Templates' },
   { value: 'integrations', label: 'Integrations' },
+  { value: 'network', label: 'Office network' },
 ];
 
 function ListEditor({ label, items, onChange, placeholder }: { label: string; items: string[]; onChange: (v: string[]) => void; placeholder: string }) {
@@ -112,7 +113,7 @@ export default function SettingsPage() {
   const setDoctor = (i: number, patch: Partial<Doctor>) => setS({ ...s, doctors: doctors.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const setField = (i: number, patch: Partial<CustomField>) => setS({ ...s, customFields: s.customFields.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
 
-  const saveBar = isAdmin && tab !== 'templates' && tab !== 'integrations' && (
+  const saveBar = isAdmin && tab !== 'templates' && tab !== 'integrations' && tab !== 'network' && (
     <div className="sticky bottom-0 z-10 -mx-4 px-4 py-3 bg-bg-primary/90 backdrop-blur-md border-t border-border-subtle sm:static sm:mx-0 sm:p-0 sm:bg-transparent sm:backdrop-blur-none sm:border-0 flex justify-end">
       <Button variant="primary" className="w-full sm:w-auto" loading={saving} onClick={save}><Save className="w-4 h-4" />Save settings</Button>
     </div>
@@ -125,9 +126,9 @@ export default function SettingsPage() {
         <Select value={tab} onChange={(e) => setTab(e.target.value as TabKey)} options={SETTINGS_TABS} />
       </Field>
       <div className="hidden sm:block">
-        <Tabs<TabKey> value={tab} onChange={setTab} tabs={SETTINGS_TABS} />
+        <Tabs<TabKey> wrap value={tab} onChange={setTab} tabs={SETTINGS_TABS} />
       </div>
-      {!isAdmin && tab !== 'templates' && tab !== 'integrations' && <p className="text-xs text-amber-400">Only admins can change these settings.</p>}
+      {!isAdmin && tab !== 'templates' && tab !== 'integrations' && tab !== 'network' && <p className="text-xs text-amber-400">Only admins can change these settings.</p>}
 
       {tab === 'pipeline' && (
         <Card title="Stages" action={<Button size="sm" onClick={() => { setS({ ...s, stages: [...s.stages, { name: 'New stage', color: '#64748B', category: 'open' }] }); setOriginalNames([...originalNames, '']); }}><Plus className="w-3.5 h-3.5" />Add stage</Button>}>
@@ -163,7 +164,7 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <ListEditor label="Services (website enquiry)" items={s.services || []} onChange={(v) => setS({ ...s, services: v })} placeholder="e.g. LASIK Treatment" />
             <ListEditor label="Types of appointment" items={s.appointmentTypes || []} onChange={(v) => setS({ ...s, appointmentTypes: v })} placeholder="e.g. OPD Consultation" />
-            <ListEditor label="Modes of payment" items={s.paymentModes || []} onChange={(v) => setS({ ...s, paymentModes: v })} placeholder="e.g. Insurance - Cashless" />
+            <ListEditor label="Modes of payment" items={s.paymentModes || []} onChange={(v) => setS({ ...s, paymentModes: v })} placeholder="e.g. Insurance" />
             <ListEditor label="Partner hospitals" items={s.hospitals || []} onChange={(v) => setS({ ...s, hospitals: v })} placeholder="e.g. City Eye Hospital, Delhi" />
           </div>
 
@@ -241,6 +242,7 @@ export default function SettingsPage() {
 
       {tab === 'templates' && <TemplatesTab />}
       {tab === 'integrations' && <IntegrationsTab settings={s} />}
+      {tab === 'network' && (isAdmin ? <OfficeNetworkTab initial={s.officeNetwork} /> : <p className="text-xs text-amber-400">Only admins can manage the office network.</p>)}
     </div>
   );
 }
@@ -300,6 +302,85 @@ function IntegrationRow({ ok, name, on, off }: { ok: boolean; name: string; on: 
     <div className="flex items-start gap-3 py-3 border-b border-border-faint last:border-0">
       {ok ? <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" /> : <XCircle className="w-5 h-5 text-text-faint shrink-0" />}
       <div className="min-w-0"><div className="text-sm text-text-primary">{name} <span className={cx('text-[10px] ml-1', ok ? 'text-emerald-400' : 'text-text-muted')}>{ok ? 'Connected' : 'Not configured'}</span></div><p className="text-xs">{ok ? on : off}</p></div>
+    </div>
+  );
+}
+
+/** Office WiFi lock: sales executives can sign in only from the listed IPs. Saved on its own. */
+function OfficeNetworkTab({ initial }: { initial?: OfficeNetwork }) {
+  const [enabled, setEnabled] = useState(initial?.enabled || false);
+  const [ips, setIps] = useState(initial?.ips || []);
+  const [myIp, setMyIp] = useState('');
+  const [ip, setIp] = useState('');
+  const [label, setLabel] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { CRM_API.getMyIp().then((r) => setMyIp(r.ip)).catch(() => {}); }, []);
+
+  const add = (newIp: string, newLabel: string) => {
+    const v = newIp.trim().toLowerCase();
+    if (!v) return;
+    if (ips.some((x) => x.ip === v)) { toast.error('This IP is already in the list'); return; }
+    setIps([...ips, { ip: v, label: newLabel.trim() }]);
+    setIp(''); setLabel('');
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await CRM_API.saveOfficeNetwork({ enabled, ips });
+      setIps(r.ips); setEnabled(r.enabled);
+      toast.success(r.enabled ? 'Office network lock is on' : 'Office network saved (lock is off)');
+      if (r.enabled && !r.yourIpAllowed) toast.warning(`Your current IP (${r.yourIp}) is not in the list. Sales executives on this network will be blocked.`);
+    } catch (e) { toast.error(errMsg(e)); } finally { setSaving(false); }
+  };
+  const myIpListed = !!myIp && ips.some((x) => x.ip === myIp);
+
+  return (
+    <div className="space-y-4">
+      <Card title="Use the CRM only from the office">
+        <label className="flex items-center gap-3 cursor-pointer mb-3">
+          <input type="checkbox" className="accent-gold w-4 h-4" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <span className="text-sm text-text-primary">Sales executives can sign in only from the IPs below</span>
+        </label>
+        <p className="text-xs">Admins can always sign in from anywhere. A sales executive who opens the CRM from another network (mobile data, home WiFi) is signed out and sees a message to connect to the office WiFi.</p>
+        <p className="text-xs mt-2">Your office internet should have a <b>static IP</b>. If your provider changes the IP, add the new one here.</p>
+      </Card>
+
+      <Card title="Allowed IP addresses">
+        <div className="rounded-xl bg-bg-primary/30 border border-border-faint p-3 mb-4 flex flex-wrap items-center gap-3">
+          <div className="flex-1 min-w-[180px]">
+            <div className="text-[10px] text-text-muted uppercase tracking-wide">Your current IP</div>
+            <div className="text-sm font-mono text-text-primary">{myIp || '…'}</div>
+          </div>
+          <Button size="sm" disabled={!myIp || myIpListed} onClick={() => add(myIp, 'Office WiFi')}>
+            <Plus className="w-3.5 h-3.5" />{myIpListed ? 'Already added' : 'Add this IP'}
+          </Button>
+        </div>
+        <p className="text-xs mb-3">Open this page while connected to the office WiFi and press <b>Add this IP</b>. You can also type an IP, or a range like 203.0.113.0/24.</p>
+
+        <div className="flex flex-col sm:flex-row gap-2 mb-4">
+          <Input value={ip} onChange={(e) => setIp(e.target.value)} placeholder="IP address, e.g. 203.0.113.25" className="font-mono" />
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name, e.g. Main office" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(ip, label); } }} />
+          <Button onClick={() => add(ip, label)}><Plus className="w-4 h-4" />Add</Button>
+        </div>
+
+        {ips.length ? (
+          <ul className="divide-y divide-border-faint border border-border-faint rounded-xl">
+            {ips.map((x) => (
+              <li key={x.ip} className="flex items-center gap-3 px-3 py-2.5">
+                <span className="font-mono text-sm text-text-primary">{x.ip}</span>
+                <span className="text-xs text-text-muted flex-1 truncate">{x.label}</span>
+                {x.ip === myIp && <span className="text-[10px] text-emerald-400">this network</span>}
+                <Button size="sm" variant="ghost" aria-label={`Remove ${x.ip}`} className="hover:!text-rose-400" onClick={() => setIps(ips.filter((y) => y.ip !== x.ip))}><Trash2 className="w-3.5 h-3.5" /></Button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-text-faint">No IPs yet. Add at least one before switching the lock on.</p>}
+      </Card>
+
+      <div className="flex justify-end">
+        <Button variant="primary" className="w-full sm:w-auto" loading={saving} onClick={save}><Save className="w-4 h-4" />Save office network</Button>
+      </div>
     </div>
   );
 }

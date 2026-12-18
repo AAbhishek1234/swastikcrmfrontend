@@ -82,7 +82,7 @@ export default function CallsPage() {
           </ul>
 
           {/* Tablet and desktop: table */}
-          <div className="hidden md:block overflow-x-auto">
+          <div className="hidden md:block table-scroll">
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="border-b border-border-subtle text-[11px] uppercase text-text-muted tracking-wider bg-bg-secondary/40">

@@ -1,19 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Phone, RefreshCw, IndianRupee, ArrowRightLeft } from 'lucide-react';
+import { Phone, RefreshCw, IndianRupee, ArrowRightLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { CRM_API, Lead, Stage, errMsg, formatINR } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Button, Loading, Select, PriorityBadge, Modal, Field, Textarea, cx } from '../../../components/ui';
-import { FollowUpLabel, useCallFlow } from '../../../components/LeadActions';
+import { FollowUpLabel, useCallFlow, PaymentModePicker } from '../../../components/LeadActions';
 
 type Column = { stage: Stage; count: number; value: number; leads: Lead[] };
 
 export default function PipelinePage() {
   const router = useRouter();
-  const { users, isManager, settings, canSetStage } = useCrm();
+  const { users, isManager, settings, canSetStage, canCloseFrom } = useCrm();
   const [columns, setColumns] = useState<Column[] | null>(null);
   const [assignee, setAssignee] = useState('');
   const [source, setSource] = useState('');
@@ -22,8 +22,49 @@ export default function PipelinePage() {
   const [pendingMove, setPendingMove] = useState<{ lead: Lead; to: string } | null>(null);
   const [lostReason, setLostReason] = useState('');
   const [comment, setComment] = useState('');
+  const [payment, setPayment] = useState('');
   // Phones show one stage at a time (drag and drop does not work on touch screens).
   const [mobileStage, setMobileStage] = useState<string | null>(null);
+
+  // Drag-and-drop board: holding a card near the left/right edge scrolls the board,
+  // so a far-away stage can be reached in one drag. Faster the closer to the edge.
+  const boardRef = useRef<HTMLDivElement>(null);
+  const scrollSpeed = useRef(0);
+  const scrollRaf = useRef<number | null>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const updateEdges = () => {
+    const el = boardRef.current;
+    if (!el) return;
+    setEdges({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 });
+  };
+  function autoScrollTick() {
+    const el = boardRef.current;
+    if (!el || !scrollSpeed.current) { scrollRaf.current = null; return; }
+    el.scrollLeft += scrollSpeed.current;
+    scrollRaf.current = requestAnimationFrame(autoScrollTick);
+  }
+  const stopAutoScroll = () => {
+    scrollSpeed.current = 0;
+    if (scrollRaf.current !== null) cancelAnimationFrame(scrollRaf.current);
+    scrollRaf.current = null;
+  };
+  const onBoardDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    const el = boardRef.current;
+    if (!el || !dragId) return;
+    const r = el.getBoundingClientRect();
+    const zone = Math.min(160, r.width * 0.2);
+    let v = 0;
+    if (e.clientX < r.left + zone) v = -Math.ceil(((r.left + zone - e.clientX) / zone) * 24);
+    else if (e.clientX > r.right - zone) v = Math.ceil(((e.clientX - (r.right - zone)) / zone) * 24);
+    scrollSpeed.current = v;
+    if (v && scrollRaf.current === null) scrollRaf.current = requestAnimationFrame(autoScrollTick);
+  };
+  const onBoardDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!boardRef.current?.contains(e.relatedTarget as Node | null)) stopAutoScroll();
+  };
+  const startDrag = (id: string) => { setDragId(id); updateEdges(); };
+  const endDrag = () => { setDragId(null); stopAutoScroll(); };
+  useEffect(() => stopAutoScroll, []);
 
   const load = useCallback(async () => {
     try { setColumns(await CRM_API.getPipeline({ assignee: assignee || undefined, source: source || undefined })); }
@@ -32,17 +73,17 @@ export default function PipelinePage() {
   useEffect(() => { load(); }, [load]);
   const { startCall, callModal } = useCallFlow(() => load());
 
-  const move = async (lead: Lead, to: string, reason?: string, note?: string) => {
+  const move = async (lead: Lead, to: string, reason?: string, note?: string, paymentMode?: string) => {
     if (!columns) return;
     // Optimistic move
     const prev = columns;
     setColumns(columns.map((c) => {
       if (c.stage.name === lead.leadStatus) return { ...c, count: c.count - 1, value: c.value - (lead.dealValue || 0), leads: c.leads.filter((l) => l._id !== lead._id) };
-      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + (lead.dealValue || 0), leads: [{ ...lead, leadStatus: to }, ...c.leads] };
+      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + (lead.dealValue || 0), leads: [{ ...lead, leadStatus: to, paymentMode: paymentMode || lead.paymentMode }, ...c.leads] };
       return c;
     }));
     try {
-      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason);
+      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason, paymentMode);
       toast.success(`${lead.name} → ${to}`);
     } catch (e) { setColumns(prev); toast.error(errMsg(e)); }
   };
@@ -52,17 +93,24 @@ export default function PipelinePage() {
   // Won and lost stages ask for a comment (and a reason for lost) before moving.
   const requestMove = (lead: Lead, to: string) => {
     if (lead.leadStatus === to) return;
+    if (!canCloseFrom(lead.leadStatus, to)) {
+      toast.error(`Move ${lead.name} to "Interested" first. "${to}" is available from Interested onwards.`);
+      return;
+    }
     if (!canSetStage(lead.leadStatus, to)) {
-      toast.error(stageCatOf(to) === 'won' ? 'Only a manager can mark a lead as won. Ask your manager to confirm the sale.' : 'This lead is won. Only a manager can change its stage.');
+      toast.error(stageCatOf(lead.leadStatus) === 'won' ? 'This lead is won: its stage is locked and cannot be changed.' : 'Only an admin can mark a lead as won. Ask your admin to confirm the sale.');
       return;
     }
     const cat = columns?.find((c) => c.stage.name === to)?.stage.category;
-    if (cat === 'lost' || cat === 'won') { setPendingMove({ lead, to }); setLostReason(''); setComment(''); }
+    // Won/lost ask for a comment (and a reason for lost); the first move from "New" asks for the mode of payment.
+    const askPayment = cat !== 'lost' && lead.leadStatus === 'New';
+    if (cat === 'lost' || cat === 'won' || askPayment) { setPendingMove({ lead, to }); setLostReason(''); setComment(''); setPayment(lead.paymentMode || ''); }
     else move(lead, to);
   };
 
   const onDrop = (to: string) => {
     setOverStage(null);
+    stopAutoScroll();
     const lead = columns?.flatMap((c) => c.leads).find((l) => l._id === dragId);
     setDragId(null);
     if (lead) requestMove(lead, to);
@@ -147,7 +195,19 @@ export default function PipelinePage() {
       )}
 
       {/* Tablet and desktop: drag-and-drop board */}
-      <div className="hidden md:flex gap-3 overflow-x-auto pb-4" style={{ minHeight: '65vh' }}>
+      <div className="relative hidden md:block">
+      {dragId && edges.left && (
+        <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 rounded-l-2xl bg-gradient-to-r from-gold/20 to-transparent flex items-center justify-start pl-1">
+          <ChevronLeft className="w-6 h-6 text-gold animate-pulse" />
+        </div>
+      )}
+      {dragId && edges.right && (
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 rounded-r-2xl bg-gradient-to-l from-gold/20 to-transparent flex items-center justify-end pr-1">
+          <ChevronRight className="w-6 h-6 text-gold animate-pulse" />
+        </div>
+      )}
+      <div ref={boardRef} onDragOver={onBoardDragOver} onDragLeave={onBoardDragLeave} onScroll={updateEdges}
+        className="flex gap-3 overflow-x-auto pb-4" style={{ minHeight: '65vh' }}>
         {columns.map((col) => (
           <div key={col.stage.name}
             onDragOver={(e) => { e.preventDefault(); setOverStage(col.stage.name); }}
@@ -163,7 +223,7 @@ export default function PipelinePage() {
             </div>
             <div className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[70vh]">
               {col.leads.map((l) => (
-                <div key={l._id} draggable={canSetStage(l.leadStatus, '')} onDragStart={() => setDragId(l._id)} onDragEnd={() => setDragId(null)}
+                <div key={l._id} draggable={canSetStage(l.leadStatus, '')} onDragStart={() => startDrag(l._id)} onDragEnd={endDrag}
                   onClick={() => router.push(`/leads/${l._id}`)}
                   className={cx('bg-bg-secondary border border-border-subtle rounded-xl p-3 cursor-grab active:cursor-grabbing hover:border-gold/50 transition-colors', dragId === l._id && 'opacity-40')}>
                   <div className="flex items-start justify-between gap-2">
@@ -190,18 +250,28 @@ export default function PipelinePage() {
           </div>
         ))}
       </div>
+      </div>
 
-      {pendingMove && (
+      {pendingMove && (() => {
+        const lost = columns.find((c) => c.stage.name === pendingMove.to)?.stage.category === 'lost';
+        // Mode of payment is asked only when the lead leaves "New"
+        const askPayment = !lost && pendingMove.lead.leadStatus === 'New';
+        const needsPayment = askPayment && !pendingMove.lead.paymentMode;
+        const newPayment = askPayment && payment && payment !== pendingMove.lead.paymentMode ? payment : undefined;
+        return (
         <Modal open onClose={() => setPendingMove(null)} size="sm" title={`Move to ${pendingMove.to}`} subtitle={pendingMove.lead.name}
-          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment); setPendingMove(null); }}>Confirm</Button></>}>
+          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" disabled={needsPayment && !payment}
+            onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment, newPayment); setPendingMove(null); }}>Confirm</Button></>}>
           <div className="space-y-4">
-            {columns.find((c) => c.stage.name === pendingMove.to)?.stage.category === 'lost' && (
+            {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
+            {lost && (
               <Field label="Lost reason"><Select value={lostReason} onChange={(e) => setLostReason(e.target.value)} placeholder="Choose a reason" options={settings?.lostReasons || []} /></Field>
             )}
             <Field label="Comment"><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
           </div>
         </Modal>
-      )}
+        );
+      })()}
       {callModal}
     </div>
   );

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Provider, useDispatch } from 'react-redux';
 import { store, AppDispatch } from '../lib/store/store';
 import { verifySession, logout } from '../lib/store/slices/authSlice';
+import { Spinner } from '../components/ui';
 
 function AuthInitializer({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
@@ -23,7 +24,7 @@ function AuthInitializer({ children }: { children: React.ReactNode }) {
   if (!checked) {
     return (
       <div className="min-h-screen bg-bg-primary flex flex-col items-center justify-center font-sans">
-        <div className="w-10 h-10 border-2 border-gold border-t-transparent rounded-full animate-spin" />
+        <Spinner size={12} />
         <p className="mt-4 text-xs tracking-wider text-text-muted">Verifying session...</p>
       </div>
     );

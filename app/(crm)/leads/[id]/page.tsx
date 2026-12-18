@@ -6,8 +6,8 @@ import Link from 'next/link';
 import { toast } from 'sonner';
 import {
   ArrowLeft, Phone, MessageCircle, Mail, MessageSquare, CalendarPlus, Pencil, Trash2, MapPin, Building2,
-  PhoneIncoming, PhoneOutgoing, FileText, Upload, Download, Eye, StickyNote, Handshake, Footprints,
-  UserCheck, Flag, Paperclip, ListChecks, History, Sparkles, X, Check, ClipboardEdit, Eye as EyeIcon, Hospital, Hash,
+  PhoneIncoming, PhoneOutgoing, FileText, FileAudio, Play, Upload, Download, Eye, StickyNote, Handshake, Footprints,
+  UserCheck, Flag, Paperclip, ListChecks, History, Sparkles, X, Check, ClipboardEdit, Eye as EyeIcon, Hospital, Hash, Trophy, Lock, Wallet,
 } from 'lucide-react';
 import {
   CRM_API, Lead, Activity, Task, LeadFile, errMsg, formatDateTime, formatDuration, formatINR, timeAgo, fromLocalInput,
@@ -16,7 +16,8 @@ import { useCrm } from '../../../../lib/store/store';
 import {
   Button, Card, Loading, StageBadge, PriorityBadge, Tag, Tabs, Modal, Field, Select, Textarea, Input, Avatar, Empty, cx,
 } from '../../../../components/ui';
-import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel } from '../../../../components/LeadActions';
+import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel, PaymentModePicker } from '../../../../components/LeadActions';
+import { Attachments } from '../../../../components/Attachments';
 import TaskRow from '../../../../components/TaskRow';
 
 const ACTIVITY_META: Record<string, { icon: React.ElementType; color: string; label: string }> = {
@@ -58,13 +59,16 @@ type TabKey = 'timeline' | 'notes' | 'tasks' | 'files';
 export default function LeadProfilePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { settings, users, isManager, stageCategory, canSetStage } = useCrm();
+  const { settings, users, isManager, stageCategory, canSetStage, canCloseFrom } = useCrm();
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [error, setError] = useState('');
   const [timeline, setTimeline] = useState<Activity[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [files, setFiles] = useState<LeadFile[]>([]);
+  // Recording being played in the Files tab (a local URL of the downloaded audio)
+  const [player, setPlayer] = useState<{ id: string; url: string } | null>(null);
+  useEffect(() => () => { if (player) URL.revokeObjectURL(player.url); }, [player]);
   const [tab, setTab] = useState<TabKey>('timeline');
   const [timelineFilter, setTimelineFilter] = useState('');
 
@@ -77,6 +81,7 @@ export default function LeadProfilePage() {
   const [noteText, setNoteText] = useState('');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const journeyRef = useRef<HTMLDivElement>(null);
 
   const loadLead = useCallback(async () => {
     try { setLead(await CRM_API.getLeadById(id)); } catch (e) { setError(errMsg(e)); }
@@ -90,6 +95,15 @@ export default function LeadProfilePage() {
 
   const { startCall, callModal } = useCallFlow(() => refreshAll());
 
+  // Phones: the journey track scrolls sideways; bring the current step into view
+  const leadStatus = lead?.leadStatus;
+  useEffect(() => {
+    const box = journeyRef.current;
+    const step = box?.querySelector<HTMLElement>('[aria-current="step"]')?.closest('li');
+    if (!box || !step || box.scrollWidth <= box.clientWidth) return;
+    box.scrollLeft = step.offsetLeft - box.clientWidth / 2 + step.offsetWidth / 2;
+  }, [leadStatus]);
+
   if (error) return (
     <Empty title={error} action={<Link href="/leads" className="text-sm">← Back to leads</Link>} />
   );
@@ -97,14 +111,17 @@ export default function LeadProfilePage() {
 
   const stages = settings?.stages || [];
   const openStages = stages.filter((s) => s.category === 'open');
-  const closedStages = stages.filter((s) => s.category !== 'open');
+  // Closed Won / Closed Lost only show once the lead has reached "Interested"
+  // A won lead is locked: only its own stage is shown
+  const closedStages = stages.filter((s) => s.category !== 'open' && (s.name === lead.leadStatus
+    || (stageCategory(lead.leadStatus) !== 'won' && canCloseFrom(lead.leadStatus, s.name))));
   const currentIdx = openStages.findIndex((s) => s.name === lead.leadStatus);
   const category = stageCategory(lead.leadStatus);
 
-  const changeStage = async (status: string, comment: string, lostReason?: string) => {
+  const changeStage = async (status: string, comment: string, lostReason?: string, paymentMode?: string) => {
     setBusy(true);
     try {
-      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason);
+      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason, paymentMode);
       setLead(updated); loadTimeline(); loadTasks();
       toast.success(`Moved to ${status}`);
       setStageChange(null);
@@ -149,7 +166,8 @@ export default function LeadProfilePage() {
   const visibleTimeline = timelineFilter ? timeline.filter((a) => a.type === timelineFilter) : timeline;
   const calls = timeline.filter((a) => a.type === 'call' && a.outcome !== 'Initiated');
   const lastCall = calls[0];
-  const editBtn = <button onClick={() => setEditOpen(true)} className="text-xs text-gold cursor-pointer">Edit</button>;
+  // Only admins edit lead details; sales executives just call, remark and set follow-ups
+  const editBtn = isManager ? <button onClick={() => setEditOpen(true)} className="text-xs text-gold cursor-pointer">Edit</button> : undefined;
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
@@ -165,6 +183,11 @@ export default function LeadProfilePage() {
               <h1 className="text-xl sm:text-2xl text-text-primary font-semibold break-words">{lead.name}</h1>
               <StageBadge status={lead.leadStatus} />
               <PriorityBadge priority={lead.priority} />
+              {lead.paymentMode && (
+                <span title="Mode of payment" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 text-[11px] font-medium">
+                  <Wallet className="w-3 h-3" />{lead.paymentMode}
+                </span>
+              )}
               {(lead.enquiryCount || 1) > 1 && <span className="text-[11px] text-amber-400">{lead.enquiryCount} enquiries</span>}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-text-muted">
@@ -194,38 +217,83 @@ export default function LeadProfilePage() {
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('sms')}><MessageSquare className="w-4 h-4 text-indigo-400" />SMS</Button>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setTaskModal({ open: true })}><CalendarPlus className="w-4 h-4" />Follow-up</Button>
             <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setActivityOpen(true)}><ClipboardEdit className="w-4 h-4" /><span className="sm:hidden">Activity</span><span className="hidden sm:inline">Log activity</span></Button>
-            <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>
+            {isManager && <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>}
             {isManager && <Button variant="ghost" onClick={deleteLead} aria-label="Delete lead" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle hover:!text-rose-400"><Trash2 className="w-4 h-4" /><span className="sm:hidden">Delete</span></Button>}
           </div>
         </div>
 
-        {/* Stage stepper */}
-        <div className="mt-4 sm:mt-5 flex flex-wrap items-center gap-2">
-          <div className="flex w-full sm:w-auto sm:flex-1 sm:min-w-[300px] gap-1 overflow-x-auto pb-3 [scrollbar-width:thin]">
-            {openStages.map((s, i) => {
-              const done = category !== 'open' ? category === 'won' : i <= currentIdx;
+        {/* Patient journey: open stages as a progress track, closing stages below */}
+        <div className="mt-4 sm:mt-5 rounded-2xl border border-border-subtle bg-bg-primary/40 p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-text-muted">Patient journey</span>
+            <span className="text-[11px] font-medium text-text-muted">
+              {category === 'open' && currentIdx >= 0 ? `Step ${currentIdx + 1} of ${openStages.length}` : category === 'won' ? 'Completed' : 'Closed'}
+            </span>
+          </div>
+          <div ref={journeyRef} className="relative overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-1 px-1 pb-1 scroll-smooth">
+            <ol className="flex min-w-max sm:min-w-0">
+              {openStages.map((s, i) => {
+                const isCurrent = s.name === lead.leadStatus;
+                const done = category === 'won' || (category === 'open' && i < currentIdx);
+                const reached = done || isCurrent;
+                const allowed = canSetStage(lead.leadStatus, s.name);
+                return (
+                  <li key={s.name} className="relative flex-1 min-w-[88px] sm:min-w-0">
+                    {/* line from the previous step to this one */}
+                    {i > 0 && (
+                      <span aria-hidden className="absolute top-4 -left-1/2 w-full h-[3px] -translate-y-1/2 rounded-full transition-colors"
+                        style={{ background: reached ? s.color : 'var(--border-subtle)' }} />
+                    )}
+                    <button type="button" disabled={!isCurrent && !allowed}
+                      onClick={() => !isCurrent && setStageChange(s.name)}
+                      title={isCurrent ? `Current stage: ${s.name}` : allowed ? `Move to ${s.name}` : category === 'won' ? 'This lead is won: its stage is locked' : 'Not available from this stage'}
+                      aria-current={isCurrent ? 'step' : undefined}
+                      className="group relative z-[1] flex w-full flex-col items-center gap-1.5 px-1 cursor-pointer disabled:cursor-not-allowed">
+                      <span className={cx('flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-semibold transition-all duration-200',
+                        reached ? 'text-white' : 'bg-card-bg border-border-subtle text-text-muted',
+                        !isCurrent && allowed && 'group-hover:scale-110 group-hover:shadow-md')}
+                        style={reached ? { background: s.color, borderColor: s.color, boxShadow: isCurrent ? `0 0 0 5px ${s.color}2e` : undefined } : undefined}>
+                        {done ? <Check className="h-4 w-4" strokeWidth={3} /> : i + 1}
+                      </span>
+                      <span className={cx('text-[11px] leading-tight text-center transition-colors',
+                        isCurrent ? 'font-semibold text-text-primary' : done ? 'text-text-secondary' : 'text-text-muted',
+                        !isCurrent && allowed && 'group-hover:text-text-primary')}>
+                        {s.name}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+          <div className="mt-3 sm:mt-4 pt-3 border-t border-border-faint flex flex-wrap items-center gap-2">
+            <span className="text-[10px] uppercase tracking-wider font-semibold text-text-muted mr-1 basis-full sm:basis-auto">Close as</span>
+            {closedStages.map((s) => {
+              const isCurrent = s.name === lead.leadStatus;
+              const allowed = canSetStage(lead.leadStatus, s.name);
+              const won = s.category === 'won';
               return (
-                <button key={s.name} disabled={s.name !== lead.leadStatus && !canSetStage(lead.leadStatus, s.name)}
-                  onClick={() => s.name !== lead.leadStatus && setStageChange(s.name)}
-                  title={canSetStage(lead.leadStatus, s.name) ? `Move to ${s.name}` : 'Only a manager can change the stage of a won lead'}
-                  className={cx('flex-1 min-w-[72px] py-2 px-2 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer truncate disabled:cursor-not-allowed disabled:opacity-50',
-                    s.name === lead.leadStatus ? 'text-bg-primary border-transparent' : done ? 'text-text-primary border-transparent' : 'text-text-muted border-border-subtle hover:text-text-primary')}
-                  style={{ backgroundColor: s.name === lead.leadStatus ? s.color : done ? `${s.color}33` : undefined }}>
+                <button key={s.name} type="button" disabled={!isCurrent && !allowed}
+                  onClick={() => !isCurrent && setStageChange(s.name)}
+                  title={isCurrent ? `Current stage: ${s.name}` : allowed ? `Move to ${s.name}` : won ? 'Only an admin can confirm a sale' : 'Not available from this stage'}
+                  className={cx('inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+                    isCurrent ? 'text-white border-transparent shadow-sm'
+                      : won ? 'border-emerald-500/40 text-emerald-600 bg-emerald-500/5 hover:bg-emerald-500/10 hover:border-emerald-500/60'
+                        : 'border-border-subtle text-text-secondary bg-card-bg hover:text-text-primary hover:border-text-muted/40')}
+                  style={isCurrent ? { background: s.color } : undefined}>
+                  {won
+                    ? (allowed || isCurrent ? <Trophy className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />)
+                    : <span className="h-2 w-2 rounded-full" style={{ background: isCurrent ? '#fff' : s.color }} />}
                   {s.name}
+                  {isCurrent && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
                 </button>
               );
             })}
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {closedStages.map((s) => (
-              <button key={s.name} disabled={s.name !== lead.leadStatus && !canSetStage(lead.leadStatus, s.name)}
-                onClick={() => s.name !== lead.leadStatus && setStageChange(s.name)}
-                title={canSetStage(lead.leadStatus, s.name) ? `Move to ${s.name}` : s.category === 'won' ? 'Only a manager can confirm a sale' : 'Only a manager can change the stage of a won lead'}
-                className={cx('py-2 px-3 text-[11px] font-medium rounded-lg border cursor-pointer disabled:cursor-not-allowed disabled:opacity-50', s.name === lead.leadStatus ? 'text-bg-primary border-transparent' : 'text-text-secondary border-border-subtle hover:text-text-primary')}
-                style={{ backgroundColor: s.name === lead.leadStatus ? s.color : undefined }}>
-                {s.category === 'won' ? (canSetStage(lead.leadStatus, s.name) || s.name === lead.leadStatus ? '🏆 ' : '🔒 ') : ''}{s.name}
-              </button>
-            ))}
+            {category === 'won' && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-text-muted">
+                <Lock className="h-3 w-3" />Locked — a won lead&apos;s stage cannot be changed
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -233,7 +301,7 @@ export default function LeadProfilePage() {
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5">
         {/* Main column */}
         <div className="xl:col-span-2 space-y-4">
-          <Tabs<TabKey> value={tab} onChange={setTab} tabs={[
+          <Tabs<TabKey> phoneGrid value={tab} onChange={setTab} tabs={[
             { value: 'timeline', label: `Activity (${timeline.length})` },
             { value: 'notes', label: `Notes (${lead.notes.length})` },
             { value: 'tasks', label: `Follow-ups (${pending.length})` },
@@ -242,10 +310,11 @@ export default function LeadProfilePage() {
 
           {tab === 'timeline' && (
             <Card bodyClassName="p-0">
-              <div className="px-3 sm:px-5 py-3 border-b border-border-subtle flex gap-1.5 overflow-x-auto sm:flex-wrap">
+              {/* Type filter: wraps onto more lines instead of a sideways scrollbar */}
+              <div className="px-4 sm:px-5 py-3.5 sm:py-3 border-b border-border-subtle flex flex-wrap gap-2 sm:gap-1.5">
                 {['', 'call', 'whatsapp', 'email', 'meeting', 'site_visit', 'note', 'status_change'].map((t) => (
                   <button key={t || 'all'} onClick={() => setTimelineFilter(t)}
-                    className={cx('px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer whitespace-nowrap shrink-0', timelineFilter === t ? 'border-gold text-gold bg-gold/10' : 'border-border-subtle text-text-muted hover:text-text-primary')}>
+                    className={cx('px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-full sm:rounded-lg text-[11px] border cursor-pointer whitespace-nowrap shrink-0 transition-colors', timelineFilter === t ? 'border-gold text-gold bg-gold/10' : 'border-border-subtle text-text-muted hover:text-text-primary')}>
                     {t ? ACTIVITY_META[t].label : 'All'}
                   </button>
                 ))}
@@ -269,6 +338,7 @@ export default function LeadProfilePage() {
                           {a.subject && <div className="text-xs text-text-secondary mt-1 font-medium">{a.subject}</div>}
                           {a.message && <p className="text-xs text-text-secondary mt-1 whitespace-pre-wrap break-words">{a.message}</p>}
                           {a.recordingUrl && <audio controls preload="none" src={a.recordingUrl} className="mt-2 h-8 w-full max-w-sm" />}
+                          <div className="max-w-sm"><Attachments leadId={lead._id} files={a.files} /></div>
                         </div>
                       </div>
                     );
@@ -285,7 +355,7 @@ export default function LeadProfilePage() {
                   onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addNote(); }} />
                 <Button variant="primary" className="self-end sm:self-auto" onClick={addNote} disabled={!noteText.trim()}>Add note</Button>
               </div>
-              <NotesList lead={lead} onChange={(l) => { setLead(l); loadTimeline(); }} />
+              <NotesList lead={lead} canEdit={isManager} onChange={(l) => { setLead(l); loadTimeline(); }} />
             </Card>
           )}
 
@@ -306,20 +376,36 @@ export default function LeadProfilePage() {
               ) : (
                 <div className="divide-y divide-border-faint">
                   {files.map((f) => (
-                    <div key={f._id} className="px-3 sm:px-5 py-3 flex items-center gap-2 sm:gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-bg-primary/60 hidden sm:flex items-center justify-center text-text-muted shrink-0"><FileText className="w-4 h-4" /></div>
+                    <div key={f._id} className="px-3 sm:px-5 py-3">
+                    <div className="flex items-center gap-2 sm:gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-bg-primary/60 hidden sm:flex items-center justify-center text-text-muted shrink-0">{isAudio(f) ? <FileAudio className="w-4 h-4 text-gold" /> : <FileText className="w-4 h-4" />}</div>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm text-text-primary truncate">{f.originalName}</div>
-                        <div className="text-[11px] text-text-muted">{fmtSize(f.size)} · {f.uploadedByName} · {timeAgo(f.createdAt)}</div>
+                        <div className="text-[11px] text-text-muted">{f.category && f.category !== 'General' && <span className="text-gold">{f.category} · </span>}{fmtSize(f.size)} · {f.uploadedByName} · {timeAgo(f.createdAt)}</div>
                       </div>
+                      {isAudio(f) && (
+                        <Button size="sm" variant="ghost" aria-label="Play recording" title="Play recording"
+                          onClick={async () => {
+                            if (player?.id === f._id) { setPlayer(null); return; }
+                            try { setPlayer({ id: f._id, url: await CRM_API.fileObjectUrl(lead._id, f._id) }); } catch (e) { toast.error(errMsg(e)); }
+                          }}><Play className="w-4 h-4" /></Button>
+                      )}
                       {/^(image\/|application\/pdf)/.test(f.mimeType) && (
                         <Button size="sm" variant="ghost" aria-label="Preview" onClick={() => CRM_API.downloadFile(lead._id, f, true).catch((e) => toast.error(errMsg(e)))}><Eye className="w-4 h-4" /></Button>
                       )}
                       <Button size="sm" variant="ghost" aria-label="Download" onClick={() => CRM_API.downloadFile(lead._id, f).catch((e) => toast.error(errMsg(e)))}><Download className="w-4 h-4" /></Button>
+                      {isManager && (
                       <Button size="sm" variant="ghost" aria-label="Delete" className="hover:!text-rose-400"
                         onClick={async () => { if (!confirm(`Delete ${f.originalName}?`)) return; try { await CRM_API.deleteFile(lead._id, f._id); loadFiles(); } catch (e) { toast.error(errMsg(e)); } }}>
                         <Trash2 className="w-4 h-4" />
                       </Button>
+                      )}
+                    </div>
+                    {player?.id === f._id && (
+                      // Some phone formats (e.g. .amr) do not play in browsers; Download still works for them
+                      <audio controls autoPlay src={player.url} className="mt-2 w-full h-9"
+                        onError={() => toast.error('This recording format cannot play in the browser. Use Download.')} />
+                    )}
                     </div>
                   ))}
                 </div>
@@ -383,7 +469,7 @@ export default function LeadProfilePage() {
               ['Type of appointment', lead.appointmentType],
               ['Date of appointment', lead.appointmentAt ? formatDateTime(lead.appointmentAt) : ''],
               ['Date of surgery', lead.surgeryAt ? formatDateTime(lead.surgeryAt) : ''],
-              ['Mode of payment', isManager ? lead.paymentMode : ''],
+              ['Mode of payment', lead.paymentMode],
               ['Insurance', isManager ? lead.insuranceProvider : ''],
               ['Estimated value', isManager && lead.dealValue ? formatINR(lead.dealValue) : ''],
             ]} />
@@ -430,22 +516,31 @@ export default function LeadProfilePage() {
       <LeadFormModal open={editOpen} lead={lead} onClose={() => setEditOpen(false)} onSaved={(l) => { setLead(l); loadTimeline(); }} />
       <ActivityModal open={activityOpen} lead={lead} onClose={() => setActivityOpen(false)} onSaved={refreshAll} />
       {stageChange && (
-        <StageChangeModal lead={lead} to={stageChange} lost={stageCategory(stageChange) === 'lost'} lostReasons={settings?.lostReasons || []} busy={busy}
+        <StageChangeModal lead={lead} to={stageChange} lost={stageCategory(stageChange) === 'lost'} lostReasons={settings?.lostReasons || []}
+          paymentModes={settings?.paymentModes || []} busy={busy}
           onClose={() => setStageChange(null)} onConfirm={changeStage} />
       )}
     </div>
   );
 }
 
-function StageChangeModal({ lead, to, lost, lostReasons, busy, onClose, onConfirm }: {
-  lead: Lead; to: string; lost: boolean; lostReasons: string[]; busy: boolean; onClose: () => void; onConfirm: (s: string, c: string, r?: string) => void;
+function StageChangeModal({ lead, to, lost, lostReasons, paymentModes, busy, onClose, onConfirm }: {
+  lead: Lead; to: string; lost: boolean; lostReasons: string[]; paymentModes: string[]; busy: boolean; onClose: () => void;
+  onConfirm: (s: string, c: string, r?: string, p?: string) => void;
 }) {
   const [comment, setComment] = useState('');
   const [reason, setReason] = useState('');
+  const [payment, setPayment] = useState(lead.paymentMode || '');
+  // Mode of payment is asked only when the lead leaves "New" (not when closing it as lost)
+  const askPayment = !lost && lead.leadStatus === 'New';
+  const needsPayment = askPayment && !lead.paymentMode;
+  const blocked = needsPayment && !payment;
   return (
     <Modal open onClose={onClose} size="sm" title={`Move to ${to}`} subtitle={`${lead.name} · currently ${lead.leadStatus}`}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} onClick={() => onConfirm(to, comment, reason || undefined)}>Confirm</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={blocked}
+        onClick={() => onConfirm(to, comment, reason || undefined, askPayment && payment && payment !== lead.paymentMode ? payment : undefined)}>Confirm</Button></>}>
       <div className="space-y-4">
+        {askPayment && <PaymentModePicker options={paymentModes} value={payment} onChange={setPayment} required={needsPayment} />}
         {lost && <Field label="Lost reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Choose a reason" options={lostReasons} /></Field>}
         <Field label="Comment"><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Why is the stage changing?" /></Field>
       </div>
@@ -485,7 +580,10 @@ function ActivityModal({ open, lead, onClose, onSaved }: { open: boolean; lead: 
   );
 }
 
-function NotesList({ lead, onChange }: { lead: Lead; onChange: (l: Lead) => void }) {
+/** Call recordings and other audio files (some phones send them without an audio type). */
+const isAudio = (f: LeadFile) => /^audio\//.test(f.mimeType) || /\.(mp3|m4a|wav|amr|aac|ogg|opus|3gp)$/i.test(f.originalName);
+
+function NotesList({ lead, onChange, canEdit }: { lead: Lead; onChange: (l: Lead) => void; canEdit: boolean }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState('');
   const notes = [...lead.notes].reverse();
@@ -496,7 +594,7 @@ function NotesList({ lead, onChange }: { lead: Lead; onChange: (l: Lead) => void
         <div key={n._id} className="bg-bg-primary/30 border border-border-faint p-3 rounded-xl text-xs">
           <div className="flex justify-between items-start gap-2 text-[10px] text-text-muted mb-1">
             <span><span className="font-semibold text-gold">{n.author}</span> · {formatDateTime(n.createdAt)}{n.updatedAt && ' (edited)'}</span>
-            {editing !== n._id && (
+            {canEdit && editing !== n._id && (
               <span className="flex gap-3 shrink-0">
                 <button aria-label="Edit note" onClick={() => { setEditing(n._id!); setText(n.message); }} className="hover:text-gold cursor-pointer"><Pencil className="w-3 h-3" /></button>
                 <button aria-label="Delete note" onClick={async () => { try { onChange(await CRM_API.deleteLeadNote(lead._id, n._id!)); } catch (e) { toast.error(errMsg(e)); } }} className="hover:text-rose-400 cursor-pointer"><Trash2 className="w-3 h-3" /></button>

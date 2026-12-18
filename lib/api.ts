@@ -73,7 +73,7 @@ export interface Lead {
   updatedAt: string;
 }
 
-export type Role = 'admin' | 'manager' | 'agent';
+export type Role = 'admin' | 'agent';
 
 export interface UserState {
   _id: string;
@@ -95,6 +95,8 @@ export interface DiseaseGroup { category: string; diseases: string[] }
 export interface Doctor { name: string; hospital?: string; speciality?: string }
 export interface CustomField { key: string; label: string; type: 'text' | 'number' | 'date' | 'select'; options: string[] }
 
+export interface OfficeNetwork { enabled: boolean; ips: { ip: string; label: string }[] }
+
 export interface Settings {
   companyName: string;
   stages: Stage[];
@@ -109,6 +111,8 @@ export interface Settings {
   paymentModes: string[];
   hospitals: string[];
   doctors: Doctor[];
+  /** Admins only: sales executives can use the CRM only from these IPs while enabled. */
+  officeNetwork?: OfficeNetwork;
   meta: {
     callOutcomes: string[];
     taskTypes: string[];
@@ -116,6 +120,9 @@ export interface Settings {
     integrations: { telephony: { provider: string; enabled: boolean }; email: boolean; whatsappApi: boolean; metaAds: boolean };
   };
 }
+
+/** A lead file saved together with a call or remark (e.g. the call recording). */
+export interface ActivityFile { fileId: string; name: string; mimeType?: string }
 
 export interface Activity {
   _id: string;
@@ -131,6 +138,7 @@ export interface Activity {
   subject?: string;
   message?: string;
   recordingUrl?: string;
+  files?: ActivityFile[];
   provider?: string;
   phone?: string;
   user?: string | null;
@@ -184,7 +192,7 @@ export interface Overview {
 export interface TeamRow {
   userId: string; name: string; role: Role; dailyCallTarget: number; leadsAssigned: number; openLeads: number;
   won: number; wonValue: number; conversionRate: number; calls: number; connectedCalls: number; talkTime: number;
-  callsToday: number; overdueTasks: number;
+  callsToday: number; overdueTasks: number; dnpLeads: number; followUpLeads: number;
 }
 
 // ── Transport ──────────────────────────────────────────────────────────────
@@ -195,6 +203,9 @@ const authHeader = (): Record<string, string> => {
   const token = Cookies.get('token');
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
+
+/** Set when the backend refused a sales executive outside the office network; the login page shows why. */
+export const NETWORK_BLOCKED_KEY = 'crm-network-blocked';
 
 async function request<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -207,6 +218,12 @@ async function request<T = unknown>(method: string, path: string, body?: unknown
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     const details = err?.error?.details;
+    // A sales executive who left the office network: end the session; the login page explains why.
+    if (res.status === 403 && details?.code === 'OFFICE_NETWORK_ONLY' && typeof window !== 'undefined') {
+      sessionStorage.setItem(NETWORK_BLOCKED_KEY, '1');
+      Cookies.remove('token');
+      window.location.replace('/login?expired=1');
+    }
     const detailMsg = Array.isArray(details) && details[0]?.message ? `: ${details[0].path ? details[0].path + ' — ' : ''}${details[0].message}` : '';
     throw new Error((err?.error?.message || `Request failed: ${res.status}`) + detailMsg);
   }
@@ -295,9 +312,9 @@ export const CRM_API = {
   createLead: (body: Partial<Lead> & { assignedUser?: string | null }) => request<Lead>('POST', '/api/leads', body),
   updateLead: (id: string, body: Partial<Lead>) => request<Lead>('PATCH', `/api/leads/${id}`, body),
   deleteLead: (id: string) => request('DELETE', `/api/leads/${id}`),
-  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason }),
+  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string, paymentMode?: string) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason, paymentMode }),
   assignLead: (id: string, userId: string | null) => request<Lead>('PATCH', `/api/leads/${id}/assign`, { userId }),
-  addLeadNote: (id: string, message: string) => request<Lead>('POST', `/api/leads/${id}/notes`, { message }),
+  addLeadNote: (id: string, message: string, fileIds?: string[]) => request<Lead>('POST', `/api/leads/${id}/notes`, { message, ...(fileIds?.length && { fileIds }) }),
   updateLeadNote: (leadId: string, noteId: string, message: string) => request<Lead>('PATCH', `/api/leads/${leadId}/notes/${noteId}`, { message }),
   deleteLeadNote: (leadId: string, noteId: string) => request<Lead>('DELETE', `/api/leads/${leadId}/notes/${noteId}`),
   importLeadsFromCSV: (csvContent: string) => request<{ total: number; inserted: number; skipped: number; failed: number; errors: string[] }>('POST', '/api/leads/import/csv', { csvContent }),
@@ -308,7 +325,7 @@ export const CRM_API = {
 
   // Communication
   initiateCall: (id: string) => request<{ provider: string; telLink?: string; activityId?: string }>('POST', `/api/leads/${id}/call`),
-  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; activityId?: string; direction?: string }) =>
+  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; paymentMode?: string; activityId?: string; direction?: string; fileIds?: string[] }) =>
     request<{ lead: Lead }>('POST', `/api/leads/${id}/calls`, body),
   sendWhatsApp: (id: string, body: { templateId?: string; message?: string; nextFollowUpAt?: string | null }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/whatsapp`, body),
   sendEmail: (id: string, body: { templateId?: string; subject?: string; message?: string }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/email`, body),
@@ -325,6 +342,12 @@ export const CRM_API = {
   },
   downloadFile: (leadId: string, file: LeadFile, inline = false) => download(`/api/leads/${leadId}/files/${file._id}${inline ? '?inline=true' : ''}`, file.originalName, inline),
   deleteFile: (leadId: string, fileId: string) => request('DELETE', `/api/leads/${leadId}/files/${fileId}`),
+  /** Loads a file into the browser and returns a local URL (for playing a recording in the page). */
+  fileObjectUrl: async (leadId: string, fileId: string) => {
+    const res = await fetch(`${BACKEND_BASE_URL}/api/leads/${leadId}/files/${fileId}?inline=true`, { credentials: 'include', headers: authHeader() });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err?.error?.message || 'Could not load the file'); }
+    return URL.createObjectURL(await res.blob());
+  },
 
   // Tasks
   listTasks: (params: Record<string, unknown>) => request<{ tasks: Task[]; counts: { today: number; overdue: number; upcoming: number } }>('GET', `/api/tasks${qs(params)}`),
@@ -341,6 +364,8 @@ export const CRM_API = {
   // Settings & templates
   getSettings: () => request<Settings>('GET', '/api/settings'),
   saveSettings: (body: Partial<Settings> & { renames?: { from: string; to: string }[] }) => request<Settings>('PUT', '/api/settings', body),
+  getMyIp: () => request<{ ip: string }>('GET', '/api/settings/my-ip'),
+  saveOfficeNetwork: (body: OfficeNetwork) => request<OfficeNetwork & { yourIp: string; yourIpAllowed: boolean }>('PUT', '/api/settings/office-network', body),
   listTemplates: (channel?: string) => request<Template[]>('GET', `/api/settings/templates${qs({ channel })}`),
   createTemplate: (body: Omit<Template, '_id'>) => request<Template>('POST', '/api/settings/templates', body),
   updateTemplate: (id: string, body: Omit<Template, '_id'>) => request<Template>('PUT', `/api/settings/templates/${id}`, body),

@@ -7,6 +7,7 @@ import { Lock, User as UserIcon, Eye, EyeOff, ArrowRight, CalendarDays, UsersRou
 import { toast } from 'sonner';
 import { loginUser, clearError } from '../../lib/store/slices/authSlice';
 import { RootState, AppDispatch } from '../../lib/store/store';
+import { Spinner } from '../../components/ui';
 
 type FieldErrors = { username?: string; password?: string };
 
@@ -32,6 +33,12 @@ export default function LoginPage() {
   useEffect(() => { dispatch(clearError()); }, [dispatch]);
   // "?expired=1" is only a signal for proxy.ts to clear the old cookie; by now it has done its job.
   useEffect(() => { if (window.location.search) window.history.replaceState(null, '', '/login'); }, []);
+  // Signed out because a sales executive opened the CRM outside the office network
+  useEffect(() => {
+    if (!sessionStorage.getItem('crm-network-blocked')) return;
+    sessionStorage.removeItem('crm-network-blocked');
+    toast.error('The CRM can only be used from the office network. Connect to the office WiFi and sign in again.', { duration: 10000 });
+  }, []);
   // Full page load, not router.push: the client router may hold a "/dashboard → /login" redirect it
   // cached while signed out (proxy.ts), and would replay it instead of asking the server again.
   useEffect(() => { if (isAuthenticated) window.location.replace('/dashboard'); }, [isAuthenticated]);
@@ -210,7 +217,7 @@ export default function LoginPage() {
                     className="w-full h-14 lg:h-[calc(70*var(--u))] rounded-full text-white text-lg lg:text-[calc(23*var(--u))] font-semibold flex items-center justify-center gap-2.5 lg:gap-[calc(14*var(--u))] cursor-pointer transition hover:brightness-110 hover:-translate-y-px active:translate-y-0 disabled:opacity-70 disabled:cursor-wait shadow-[0_14px_28px_-12px_rgba(1,73,164,0.6)]"
                     style={{ background: 'linear-gradient(90deg, #0346A3 0%, #0A55B0 45%, #1F7F8A 72%, #45BB57 100%)' }}>
                     {loading ? (
-                      <><span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />Authenticating...</>
+                      <><Spinner size={7} color="#fff" />Authenticating...</>
                     ) : (
                       <>Secure Sign In <ArrowRight className="w-5 h-5 lg:w-[calc(26*var(--u))] lg:h-[calc(26*var(--u))]" /></>
                     )}

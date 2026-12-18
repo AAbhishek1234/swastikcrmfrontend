@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, FileText, Clock, User, Calendar } from 'lucide-react';
 import { CRM_API, Lead } from '../../../../../lib/api';
-import { StageBadge } from '../../../../../components/ui';
+import { StageBadge, Spinner } from '../../../../../components/ui';
 
 export default function LeadHistoryPage() {
   const params = useParams();
@@ -32,7 +32,7 @@ export default function LeadHistoryPage() {
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24">
-        <div className="w-7 h-7 border-2 border-gold border-t-transparent rounded-full animate-spin" />
+        <Spinner size={10} />
       </div>
     );
   }

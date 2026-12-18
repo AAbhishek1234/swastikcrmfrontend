@@ -5,6 +5,7 @@ import { Menu } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import Sidebar from '../../components/Sidebar';
 import NotificationBell from '../../components/NotificationBell';
+import { Spinner } from '../../components/ui';
 import { useAppDispatch, useAppSelector } from '../../lib/store/store';
 import { loadCrmData } from '../../lib/store/slices/crmSlice';
 
@@ -45,7 +46,7 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
 
   if (loading || !isAuthenticated || !crmLoaded) return (
     <div className="min-h-screen bg-bg-primary flex items-center justify-center">
-      <div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" />
+      <Spinner size={12} />
     </div>
   );
 

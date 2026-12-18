@@ -36,6 +36,36 @@ export function FollowUpPicker({ value, onChange }: { value: string; onChange: (
   );
 }
 
+/**
+ * Mode of payment as big tap targets (Insurance / EMI / Cash). Asked in the stage-change box
+ * only when a lead leaves "New"; required then if the lead has none (the server enforces it too).
+ */
+export function PaymentModePicker({ options, value, onChange, required }: {
+  options: string[]; value: string; onChange: (v: string) => void; required?: boolean;
+}) {
+  const list = value && !options.includes(value) ? [...options, value] : options;
+  return (
+    <div className="space-y-1.5" role="radiogroup" aria-label="Mode of payment">
+      <span className="block text-[10px] text-text-muted uppercase font-medium tracking-wide">
+        Mode of payment {required && <span className="text-rose-400">*</span>}
+      </span>
+      <div className="grid grid-cols-3 gap-2">
+        {list.map((m) => {
+          const on = value === m;
+          return (
+            <button key={m} type="button" role="radio" aria-checked={on} onClick={() => onChange(m)}
+              className={'px-2 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors break-words ' +
+                (on ? 'border-gold bg-gold/10 text-gold' : 'border-border-subtle text-text-secondary hover:border-gold/50 hover:text-text-primary')}>
+              {m}
+            </button>
+          );
+        })}
+      </div>
+      {required && !value && <span className="block text-[10px] text-text-faint">Choose how the patient will pay to move this lead.</span>}
+    </div>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Call: start + log outcome
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,15 +78,21 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
   const [minutes, setMinutes] = useState('');
   const [notes, setNotes] = useState('');
   const [newStatus, setNewStatus] = useState('');
+  const [payment, setPayment] = useState('');
   const [followUp, setFollowUp] = useState('');
   const [direction, setDirection] = useState('outbound');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setOutcome('Connected'); setNotes(''); setNewStatus(''); setFollowUp(''); setDirection('outbound');
+    setOutcome('Connected'); setNotes(''); setNewStatus(''); setPayment(lead.paymentMode || ''); setFollowUp(''); setDirection('outbound');
     setMinutes(startedAt ? String(Math.max(0, Math.round((Date.now() - startedAt) / 60000))) : '');
-  }, [open, startedAt]);
+  }, [open, startedAt, lead.paymentMode]);
+
+  // Moving the lead out of "New" (not closing it as lost) asks for the mode of payment.
+  const movingCat = newStatus ? settings?.stages.find((s) => s.name === newStatus)?.category : undefined;
+  const askPayment = !!newStatus && movingCat !== 'lost' && lead.leadStatus === 'New';
+  const needsPayment = askPayment && !lead.paymentMode;
 
   const save = async () => {
     setSaving(true);
@@ -66,6 +102,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
         duration: outcome === 'Connected' ? Math.round(parseFloat(minutes || '0') * 60) : 0,
         notes, direction,
         newStatus: newStatus || undefined,
+        paymentMode: askPayment && payment && payment !== lead.paymentMode ? payment : undefined,
         nextFollowUpAt: fromLocalInput(followUp),
         activityId,
       });
@@ -79,7 +116,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
 
   return (
     <Modal open={open} onClose={onClose} title={`Log call — ${lead.name}`} subtitle={lead.phone} icon={<Phone className="w-4 h-4" />}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} onClick={save}>Save call</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={needsPayment && !payment} onClick={save}>Save call</Button></>}>
       <div className="space-y-4">
         <Field label="Outcome" required>
           <div className="flex flex-wrap gap-1.5">
@@ -106,6 +143,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
           <Select value={newStatus} onChange={(e) => setNewStatus(e.target.value)} placeholder={`Keep "${lead.leadStatus}"`}
             options={(settings?.stages || []).map((s) => s.name).filter((n) => n !== lead.leadStatus && canSetStage(lead.leadStatus, n))} />
         </Field>
+        {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
         <Field label="Next follow-up">
           <FollowUpPicker value={followUp} onChange={setFollowUp} />
         </Field>
@@ -298,7 +336,7 @@ export function TaskModal({ open, onClose, onSaved, lead, task }: {
 
 const emptyLead = {
   name: '', phone: '', alternatePhone: '', email: '', city: '', state: '', address: '', age: '', gender: '',
-  source: 'Manual', service: '', referralAgent: '', campaignName: '', priority: 'Medium', dealValue: '',
+  source: 'Walk-in', service: '', referralAgent: '', campaignName: '', priority: 'Medium', dealValue: '',
   diseaseCategory: '', diseaseName: '', appointmentType: '', appointmentAt: '', paymentMode: '', insuranceProvider: '',
   hospitalName: '', doctorName: '', surgeryAt: '',
   tags: [] as string[], assignedUser: '', nextFollowUpAt: '', customFields: {} as Record<string, string>,
@@ -395,7 +433,7 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
         hospitalName: form.hospitalName, doctorName: form.doctorName, surgeryAt: fromLocalInput(form.surgeryAt),
         tags: form.tags, customFields: form.customFields,
       };
-      if (!isManager) { delete body.dealValue; delete body.paymentMode; delete body.insuranceProvider; }
+      if (!isManager) { delete body.dealValue; delete body.insuranceProvider; }
       let saved: Lead;
       // On edit, send the follow-up only when it was changed (the picker drops seconds, so compare at minute level)
       if (!lead || form.nextFollowUpAt !== toLocalInput(lead.nextFollowUpAt)) body.nextFollowUpAt = fromLocalInput(form.nextFollowUpAt);
@@ -463,10 +501,10 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
             <Select value={form.appointmentType} onChange={(e) => set('appointmentType', e.target.value)} placeholder="—" options={withCurrent(settings?.appointmentTypes, form.appointmentType)} />
           </Field>
           <Field label="Date of appointment"><Input type="datetime-local" value={form.appointmentAt} onChange={(e) => set('appointmentAt', e.target.value)} /></Field>
-          {isManager && (<>
           <Field label="Mode of payment">
             <Select value={form.paymentMode} onChange={(e) => set('paymentMode', e.target.value)} placeholder="—" options={withCurrent(settings?.paymentModes, form.paymentMode)} />
           </Field>
+          {isManager && (<>
           {needsInsurer ? (
             <Field label="Insurance company / TPA"><Input value={form.insuranceProvider} onChange={(e) => set('insuranceProvider', e.target.value)} placeholder="e.g. Star Health" /></Field>
           ) : (
