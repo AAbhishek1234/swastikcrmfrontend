@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Users, Trophy, Percent, IndianRupee, PhoneCall, Timer, Table2 } from 'lucide-react';
-import { CRM_API, Overview, TeamRow, errMsg, formatINR, formatDuration, toLocalInput } from '../../../lib/api';
+import { CRM_API, Overview, TeamRow, errMsg, formatINR, formatDuration, toLocalInput, pct } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Card, Loading, StatTile, Select, Input, Field, Empty } from '../../../components/ui';
 import { ColumnTrend, BarList } from '../../../components/Charts';
@@ -17,8 +17,6 @@ const PRESETS = [
   { label: '90 days', from: () => day(89) },
 ];
 
-/** Whole-number percentage, "0%" when there is nothing to divide by. */
-const pct = (n: number, total: number) => `${total ? Math.round((n / total) * 100) : 0}%`;
 const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((a, r) => a + (f(r) || 0), 0);
 
 /** A number with its percentage in small muted text. */

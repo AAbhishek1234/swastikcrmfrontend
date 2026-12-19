@@ -346,13 +346,13 @@ export default function LeadsPage() {
                     Patient
                   </div>
                 </th>
+                <th className="py-3 px-2" aria-label="Call or WhatsApp" />
                 <th className="py-3 px-3 font-semibold">Disease</th>
                 <th className="py-3 px-3 font-semibold">Stage</th>
                 <th className="py-3 px-3 font-semibold">Appointment</th>
                 <th className="py-3 px-3 font-semibold">Source / Owner</th>
                 <th className="py-3 px-3 font-semibold">Follow-up</th>
                 <th className="py-3 px-3 font-semibold">Last contact</th>
-                <th className="py-3 px-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-faint">
@@ -381,6 +381,7 @@ export default function LeadsPage() {
                       </div>
                     </div>
                   </td>
+                  <td className="py-3 px-2"><QuickContact lead={l} onCall={startCall} onWhatsApp={(l) => openWhatsAppChat(l, reload)} /></td>
                   <td className="py-3 px-3 max-w-[200px]">
                     {l.diseaseCategory || l.diseaseName || l.service ? (
                       <>
@@ -415,7 +416,6 @@ export default function LeadsPage() {
                       </>
                     )}
                   </td>
-                  <td className="py-3 px-2"><QuickContact lead={l} onCall={startCall} onWhatsApp={(l) => openWhatsAppChat(l, reload)} /></td>
                 </tr>
               ))}
             </tbody>

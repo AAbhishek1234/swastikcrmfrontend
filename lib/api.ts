@@ -180,7 +180,7 @@ export interface Overview {
     conversionRate: number; pipelineValue: number; wonValue: number;
     callsToday: number; connectedToday: number; talkTimeToday: number;
     callsInRange: number; connectedInRange: number; talkTimeInRange: number;
-    tasksToday: number; tasksOverdue: number; dailyCallTarget: number;
+    tasksToday: number; tasksOverdue: number; tasksPending?: number; dailyCallTarget: number;
   };
   stages: (Stage & { count: number; value: number })[];
   sources: { source: string; count: number; won: number }[];
@@ -426,6 +426,9 @@ export const whatsAppUrl = (phone: string) => {
   if (d.length === 10) d = '91' + d;
   return `https://wa.me/${d}`;
 };
+
+/** Whole-number percentage, "0%" when there is nothing to divide by. */
+export const pct = (n: number, total: number) => `${total ? Math.round((n / total) * 100) : 0}%`;
 
 /** Phone dialer link with the country code, so the keypad opens with the full number: "9876543210" -> "tel:+919876543210". */
 export const telUrl = (phone: string) => {

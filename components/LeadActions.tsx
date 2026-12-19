@@ -631,9 +631,9 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
 }
 
 /** Compact row of channel buttons used in tables and cards. */
-export function QuickContact({ lead, onCall, onWhatsApp }: { lead: Lead; onCall: (l: Lead) => void; onWhatsApp: (l: Lead) => void }) {
+export function QuickContact({ lead, onCall, onWhatsApp, className }: { lead: Lead; onCall: (l: Lead) => void; onWhatsApp: (l: Lead) => void; className?: string }) {
   return (
-    <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+    <div className={`flex items-center gap-1 ${className || ''}`} onClick={(e) => e.stopPropagation()}>
       <button title="Call" onClick={() => onCall(lead)} className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/10 cursor-pointer"><Phone className="w-3.5 h-3.5" /></button>
       <button title={`Open WhatsApp chat with ${lead.phone}`} onClick={() => onWhatsApp(lead)} className="p-1.5 rounded-lg text-[#25D366] hover:bg-[#25D366]/10 cursor-pointer"><WhatsAppIcon className="w-4 h-4" /></button>
     </div>

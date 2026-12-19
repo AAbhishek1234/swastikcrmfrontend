@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import {
   Users, UserPlus, Trophy, PhoneCall, AlertTriangle, CalendarClock, IndianRupee, PhoneOff, CheckCircle2, ArrowRight,
 } from 'lucide-react';
-import { CRM_API, Overview, Task, Lead, formatINR, formatDuration, formatDateTime, errMsg, timeAgo } from '../../../lib/api';
+import { CRM_API, Overview, Task, Lead, formatINR, formatDuration, formatDateTime, errMsg, timeAgo, pct } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Card, StatTile, Loading, StageBadge, Empty, Button, Avatar } from '../../../components/ui';
 import { ColumnTrend, BarList, TargetMeter } from '../../../components/Charts';
@@ -37,6 +37,10 @@ export default function DashboardPage() {
 
   if (!data) return <Loading />;
   const k = data.kpis;
+  const stageTotal = data.stages.reduce((a, s) => a + s.count, 0);
+  const sourceTotal = data.sources.reduce((a, s) => a + s.count, 0);
+  // Open leads, the same set "Not contacted" is counted from
+  const openTotal = data.stages.filter((s) => s.category === 'open').reduce((a, s) => a + s.count, 0);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -53,8 +57,11 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <StatTile label="Leads (30 days)" value={k.totalLeads} sub={`${k.newToday} new today · ${k.allTimeLeads} all-time`} icon={<Users className="w-5 h-5" />} onClick={() => router.push('/leads')} />
-        <StatTile label="Not contacted" value={k.untouched} sub="Open leads with no connected call yet" tone="blue" icon={<PhoneOff className="w-5 h-5" />} onClick={() => router.push('/leads?untouched=true')} />
-        <StatTile label="Overdue follow-ups" value={k.tasksOverdue} sub={`${k.followUpsMissed} leads past their follow-up date`} tone="rose" icon={<AlertTriangle className="w-5 h-5" />} onClick={() => router.push('/tasks?view=overdue')} />
+        <StatTile label="Not contacted" value={k.untouched} sub={`${pct(k.untouched, openTotal)} of ${openTotal} open leads have no connected call yet`} tone="blue" icon={<PhoneOff className="w-5 h-5" />} onClick={() => router.push('/leads?untouched=true')} />
+        <StatTile label="Overdue follow-ups" value={k.tasksOverdue} sub={<>
+          {k.tasksPending != null && <span className="block">{pct(k.tasksOverdue, k.tasksPending)} of {k.tasksPending} pending follow-ups</span>}
+          <span className="block">{k.followUpsMissed} leads ({pct(k.followUpsMissed, openTotal)} of open) past their follow-up date</span>
+        </>} tone="rose" icon={<AlertTriangle className="w-5 h-5" />} onClick={() => router.push('/tasks?view=overdue')} />
         <StatTile label="Won (30 days)" value={k.won} sub={`${k.conversionRate}% conversion${isManager ? ` · ${formatINR(k.wonValue)}` : ''}`} tone="green" icon={<Trophy className="w-5 h-5" />} />
       </div>
 
@@ -70,7 +77,7 @@ export default function DashboardPage() {
             <TargetMeter value={k.callsToday} target={k.dailyCallTarget} label="Calls made today" />
             <div className="grid grid-cols-2 gap-3 text-center">
               <div className="bg-bg-primary/40 rounded-xl p-3">
-                <div className="text-xl font-semibold text-text-primary">{k.connectedToday}</div>
+                <div className="text-xl font-semibold text-text-primary">{k.connectedToday}<span className="ml-1 text-xs font-normal text-text-muted">({pct(k.connectedToday, k.callsToday)})</span></div>
                 <div className="text-[10px] text-text-muted uppercase">Connected</div>
               </div>
               <div className="bg-bg-primary/40 rounded-xl p-3">
@@ -113,14 +120,14 @@ export default function DashboardPage() {
           )}
         </Card>
         <Card title="Pipeline by stage">
-          <BarList items={data.stages.map((s) => ({ label: s.name, value: s.count, color: s.color }))}
+          <BarList items={data.stages.map((s) => ({ label: s.name, value: s.count, color: s.color, sub: pct(s.count, stageTotal) }))}
             onClick={(label) => router.push(`/leads?status=${encodeURIComponent(label)}`)} />
         </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card title="Lead sources (30 days)">
-          <BarList items={data.sources.map((s) => ({ label: s.source, value: s.count, sub: `${s.won} won` }))}
+          <BarList items={data.sources.map((s) => ({ label: s.source, value: s.count, sub: `${pct(s.count, sourceTotal)} · ${s.won} won (${pct(s.won, s.count)})` }))}
             onClick={(label) => router.push(`/leads?source=${encodeURIComponent(label)}`)} />
         </Card>
         <Card title="Latest leads" className="lg:col-span-2" bodyClassName="p-0" action={<Link href="/leads" className="text-xs">View all</Link>}>
