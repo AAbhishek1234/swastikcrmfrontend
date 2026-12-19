@@ -71,10 +71,33 @@ export function PaymentModePicker({ options, value, onChange, required }: {
  * lead's number, and notes it on the lead's timeline. The window opens first, inside the click, so
  * browsers do not block it.
  */
-export function openWhatsAppChat(lead: Pick<Lead, '_id' | 'phone'>, onLogged?: () => void) {
-  if (!lead.phone) { toast.error('No phone number on this lead'); return; }
-  window.open(whatsAppUrl(lead.phone), '_blank', 'noopener');
-  CRM_API.logActivity(lead._id, { type: 'whatsapp', message: 'Opened WhatsApp chat' }).then(() => onLogged?.()).catch(() => {});
+// export function openWhatsAppChat(lead: Pick<Lead, '_id' | 'phone'>, onLogged?: () => void) {
+//   if (!lead.phone) { toast.error('No phone number on this lead'); return; }
+//   window.open(whatsAppUrl(lead.phone), '_blank', 'noopener');
+//   CRM_API.logActivity(lead._id, { type: 'whatsapp', message: 'Opened WhatsApp chat' }).then(() => onLogged?.()).catch(() => {});
+// }
+
+export function openWhatsAppChat(
+  lead: Pick<Lead, '_id' | 'phone'>,
+  onLogged?: () => void
+) {
+  if (!lead.phone) {
+    toast.error('No phone number on this lead');
+    return;
+  }
+
+  let digits = lead.phone.replace(/\D/g, '');
+
+  if (digits.length === 10) {
+    digits = '91' + digits;
+  }
+
+  window.location.href = `whatsapp://send?phone=${digits}`;
+
+  CRM_API.logActivity(lead._id, {
+    type: 'whatsapp',
+    message: 'Opened WhatsApp chat'
+  }).then(() => onLogged?.()).catch(() => {});
 }
 
 /** Date of surgery, asked when a lead moves to "OPD Schedule". */
