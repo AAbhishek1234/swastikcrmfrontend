@@ -232,9 +232,15 @@ async function request<T = unknown>(method: string, path: string, body?: unknown
 }
 
 /** Live event pushed by the backend (Server-Sent Events). */
+/** A repeat enquiry from a patient already in the CRM, for the notification bell. */
+export type EnquiryNotif = {
+  _id: string; message: string; createdAt: string;
+  lead: { _id: string; name: string; leadCode?: string; assignedUser?: string | null; assignedTo?: string; enquiryCount?: number };
+};
+
 export type LiveEvent = {
   event: string;
-  data: { _id?: string | null; name?: string; leadCode?: string; source?: string; diseaseName?: string; service?: string; assignedBy?: string; assignedAt?: string; count?: number; names?: string[]; assignedTo?: string; createdBy?: string };
+  data: { _id?: string | null; name?: string; leadCode?: string; source?: string; diseaseName?: string; service?: string; assignedBy?: string; assignedAt?: string; count?: number; names?: string[]; assignedTo?: string; createdBy?: string; enquiryCount?: number; message?: string };
 };
 
 /**
@@ -374,7 +380,7 @@ export const CRM_API = {
   // Reports
   getOverview: (params: { from?: string; to?: string; user?: string } = {}) => request<Overview>('GET', `/api/reports/overview${qs(params)}`),
   getTeamPerformance: (params: { from?: string; to?: string } = {}) => request<{ rows: TeamRow[]; unassigned: { leads: number; open: number } }>('GET', `/api/reports/team${qs(params)}`),
-  getNotifications: () => request<{ overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } }>('GET', '/api/reports/notifications'),
+  getNotifications: () => request<{ overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; enquiries?: EnquiryNotif[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number; enquiries?: number } }>('GET', '/api/reports/notifications'),
 };
 
 // ── Formatting helpers ─────────────────────────────────────────────────────

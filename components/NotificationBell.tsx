@@ -3,17 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Bell, AlertTriangle, Clock, UserPlus, BellRing } from 'lucide-react';
+import { Bell, AlertTriangle, Clock, UserPlus, BellRing, Repeat } from 'lucide-react';
 import { toast } from 'sonner';
-import { CRM_API, Task, Lead, LiveEvent, openLiveStream, formatDateTime, timeAgo } from '../lib/api';
+import { CRM_API, Task, Lead, LiveEvent, EnquiryNotif, openLiveStream, formatDateTime, timeAgo } from '../lib/api';
 import { useCrm } from '../lib/store/store';
 
-type Notif = { overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } };
+type Notif = { overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; enquiries?: EnquiryNotif[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } };
 
 const SEEN_KEY = 'crm_notif_seen_at';
 /** A lead given to me counts from when it was assigned; any other new lead (admins) from when it came in. */
 const isMine = (l: Lead, me?: string) => !!me && String(l.assignedUser || '') === me;
 const leadTime = (l: Lead, me?: string) => new Date(isMine(l, me) ? l.assignedAt || l.createdAt : l.createdAt).getTime();
+/** "Repeat enquiry via Website: msg" → "Website: msg" */
+const enquiryText = (m: string) => m.replace(/^Repeat enquiry via\s*/i, '');
 
 /** Short two-tone chime for a new lead. Silently does nothing if the browser blocks audio. */
 function chime() {
@@ -60,8 +62,23 @@ export default function NotificationBell() {
   // A lead was assigned to me, or (admins) any new lead came in: pop it, chime, refresh the bell and open lists.
   const onLive = useCallback((e: LiveEvent) => {
     if (e.event === 'ready') { setLive(true); return; }
-    if (e.event !== 'lead_assigned' && e.event !== 'lead_created') return;
     const d = e.data;
+    if (e.event === 'lead_enquiry') {
+      // A patient already in the CRM filled a form again.
+      const title = `Repeat enquiry: ${d.name || 'Lead'}${d.enquiryCount ? ` (×${d.enquiryCount})` : ''}`;
+      const desc = [d.leadCode, enquiryText(d.message || ''), d.assignedTo ? `→ ${d.assignedTo}` : 'Unassigned'].filter(Boolean).join(' · ');
+      const href = d._id ? `/leads/${d._id}` : '/leads';
+      toast.info(title, { description: desc, duration: 15000, action: { label: 'Open', onClick: () => router.push(href) } });
+      chime();
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        const n = new Notification(title, { body: desc, tag: `enquiry-${d._id || ''}` });
+        n.onclick = () => { window.focus(); router.push(href); n.close(); };
+      }
+      window.dispatchEvent(new Event('crm:lead-assigned'));
+      load();
+      return;
+    }
+    if (e.event !== 'lead_assigned' && e.event !== 'lead_created') return;
     const many = !!d.count && d.count > 1;
     const created = e.event === 'lead_created';
     const title = created
@@ -126,7 +143,9 @@ export default function NotificationBell() {
     try { setDesktopPerm(await Notification.requestPermission()); } catch {}
   };
 
-  const unreadLeads = (data?.newLeads || []).filter((l) => leadTime(l, me) > seenAt).length;
+  const enquiries = data?.enquiries || [];
+  const unreadLeads = (data?.newLeads || []).filter((l) => leadTime(l, me) > seenAt).length
+    + enquiries.filter((a) => new Date(a.createdAt).getTime() > seenAt).length;
   const total = (data?.counts.overdue || 0) + (data?.counts.dueSoon || 0) + unreadLeads;
 
   return (
@@ -169,6 +188,21 @@ export default function NotificationBell() {
                 </Link>
               );
             })}
+            {enquiries.map((a) => {
+              const unread = new Date(a.createdAt).getTime() > highlightAfter;
+              return (
+                <Link key={a._id} href={`/leads/${a.lead._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
+                  <Repeat className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-text-primary truncate">Repeat enquiry: <b>{a.lead.name}</b>{a.lead.enquiryCount ? ` (×${a.lead.enquiryCount})` : ''}</div>
+                    <div className="text-[10px] text-text-muted truncate">
+                      {[enquiryText(a.message || ''), a.lead.assignedTo ? `→ ${a.lead.assignedTo}` : 'Unassigned'].filter(Boolean).join(' · ')} · {timeAgo(a.createdAt)}
+                    </div>
+                  </div>
+                  {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
+                </Link>
+              );
+            })}
             {[...data.overdue.map((t) => ({ t, kind: 'overdue' as const })), ...data.dueSoon.map((t) => ({ t, kind: 'soon' as const }))].map(({ t, kind }) => (
               <Link key={t._id} href={t.lead ? `/leads/${t.lead._id}` : '/tasks'} onClick={() => setOpen(false)}
                 className="flex gap-3 px-4 py-3 hover:bg-card-bg-hover">
@@ -184,7 +218,7 @@ export default function NotificationBell() {
                 +{data.counts.overdue - data.overdue.length} more overdue follow-ups →
               </Link>
             )}
-            {data.newLeads.length === 0 && data.overdue.length === 0 && data.dueSoon.length === 0 && (
+            {data.newLeads.length === 0 && enquiries.length === 0 && data.overdue.length === 0 && data.dueSoon.length === 0 && (
               <div className="px-4 py-10 text-center text-xs text-text-muted">You&apos;re all caught up 🎉</div>
             )}
           </div>
