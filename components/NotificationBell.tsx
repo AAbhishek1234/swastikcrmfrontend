@@ -6,11 +6,14 @@ import { useRouter } from 'next/navigation';
 import { Bell, AlertTriangle, Clock, UserPlus, BellRing } from 'lucide-react';
 import { toast } from 'sonner';
 import { CRM_API, Task, Lead, LiveEvent, openLiveStream, formatDateTime, timeAgo } from '../lib/api';
+import { useCrm } from '../lib/store/store';
 
 type Notif = { overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } };
 
 const SEEN_KEY = 'crm_notif_seen_at';
-const assignedTime = (l: Lead) => new Date(l.assignedAt || l.createdAt).getTime();
+/** A lead given to me counts from when it was assigned; any other new lead (admins) from when it came in. */
+const isMine = (l: Lead, me?: string) => !!me && String(l.assignedUser || '') === me;
+const leadTime = (l: Lead, me?: string) => new Date(isMine(l, me) ? l.assignedAt || l.createdAt : l.createdAt).getTime();
 
 /** Short two-tone chime for a new lead. Silently does nothing if the browser blocks audio. */
 function chime() {
@@ -30,6 +33,7 @@ function chime() {
 
 export default function NotificationBell() {
   const router = useRouter();
+  const me = useCrm().user?._id;
   const [data, setData] = useState<Notif | null>(null);
   const [open, setOpen] = useState(false);
   const [live, setLive] = useState(false);
@@ -53,13 +57,19 @@ export default function NotificationBell() {
     } catch {}
   }, []);
 
-  // A lead was just assigned to me: pop it, chime, refresh the bell and any open lead list.
+  // A lead was assigned to me, or (admins) any new lead came in: pop it, chime, refresh the bell and open lists.
   const onLive = useCallback((e: LiveEvent) => {
     if (e.event === 'ready') { setLive(true); return; }
-    if (e.event !== 'lead_assigned') return;
+    if (e.event !== 'lead_assigned' && e.event !== 'lead_created') return;
     const d = e.data;
-    const title = d.count && d.count > 1 ? `${d.count} new leads assigned to you` : `New lead assigned: ${d.name || 'Lead'}`;
-    const desc = [d.leadCode, d.diseaseName || d.service, d.source, d.assignedBy ? `by ${d.assignedBy}` : ''].filter(Boolean).join(' · ');
+    const many = !!d.count && d.count > 1;
+    const created = e.event === 'lead_created';
+    const title = created
+      ? (many ? `${d.count} new leads imported` : `New lead: ${d.name || 'Lead'}`)
+      : (many ? `${d.count} new leads assigned to you` : `New lead assigned: ${d.name || 'Lead'}`);
+    const desc = (created
+      ? [d.leadCode, d.diseaseName || d.service, d.source, many ? (d.createdBy ? `by ${d.createdBy}` : '') : (d.assignedTo ? `→ ${d.assignedTo}` : 'Unassigned')]
+      : [d.leadCode, d.diseaseName || d.service, d.source, d.assignedBy ? `by ${d.assignedBy}` : '']).filter(Boolean).join(' · ');
     const href = d._id ? `/leads/${d._id}` : '/leads';
     toast.success(title, { description: desc, duration: 15000, action: { label: 'Open', onClick: () => router.push(href) } });
     chime();
@@ -116,7 +126,7 @@ export default function NotificationBell() {
     try { setDesktopPerm(await Notification.requestPermission()); } catch {}
   };
 
-  const unreadLeads = (data?.newLeads || []).filter((l) => assignedTime(l) > seenAt).length;
+  const unreadLeads = (data?.newLeads || []).filter((l) => leadTime(l, me) > seenAt).length;
   const total = (data?.counts.overdue || 0) + (data?.counts.dueSoon || 0) + unreadLeads;
 
   return (
@@ -144,14 +154,15 @@ export default function NotificationBell() {
           )}
           <div className="max-h-[min(420px,70vh)] overflow-y-auto divide-y divide-border-faint">
             {data.newLeads.map((l) => {
-              const unread = assignedTime(l) > highlightAfter;
+              const unread = leadTime(l, me) > highlightAfter;
+              const mine = isMine(l, me);
               return (
                 <Link key={l._id} href={`/leads/${l._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
                   <UserPlus className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs text-text-primary truncate">New lead assigned: <b>{l.name}</b></div>
+                    <div className="text-xs text-text-primary truncate">{mine ? 'New lead assigned' : 'New lead'}: <b>{l.name}</b></div>
                     <div className="text-[10px] text-text-muted truncate">
-                      {[l.diseaseName, l.source, l.assignedBy ? `by ${l.assignedBy}` : ''].filter(Boolean).join(' · ')} · {timeAgo(l.assignedAt || l.createdAt)}
+                      {[l.diseaseName, l.source, mine ? (l.assignedBy ? `by ${l.assignedBy}` : '') : (l.assignedTo ? `→ ${l.assignedTo}` : 'Unassigned')].filter(Boolean).join(' · ')} · {timeAgo(mine ? l.assignedAt || l.createdAt : l.createdAt)}
                     </div>
                   </div>
                   {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}

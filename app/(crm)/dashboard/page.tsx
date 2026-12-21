@@ -33,6 +33,11 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  // A new lead arrived (live alert from the bell): refresh the numbers and "Latest leads"
+  useEffect(() => {
+    window.addEventListener('crm:lead-assigned', load);
+    return () => window.removeEventListener('crm:lead-assigned', load);
+  }, [load]);
   const { startCall, callModal } = useCallFlow(() => load());
 
   if (!data) return <Loading />;

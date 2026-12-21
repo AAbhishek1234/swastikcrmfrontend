@@ -234,7 +234,7 @@ async function request<T = unknown>(method: string, path: string, body?: unknown
 /** Live event pushed by the backend (Server-Sent Events). */
 export type LiveEvent = {
   event: string;
-  data: { _id?: string | null; name?: string; leadCode?: string; source?: string; diseaseName?: string; service?: string; assignedBy?: string; assignedAt?: string; count?: number; names?: string[] };
+  data: { _id?: string | null; name?: string; leadCode?: string; source?: string; diseaseName?: string; service?: string; assignedBy?: string; assignedAt?: string; count?: number; names?: string[]; assignedTo?: string; createdBy?: string };
 };
 
 /**
