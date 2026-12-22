@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Bell, AlertTriangle, Clock, UserPlus, BellRing, Repeat } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useCrm } from '../lib/store/store';
 type Notif = { overdue: Task[]; dueSoon: Task[]; newLeads: Lead[]; enquiries?: EnquiryNotif[]; counts: { overdue: number; dueSoon: number; dueToday: number; newLeads: number } };
 
 const SEEN_KEY = 'crm_notif_seen_at';
+const MAX_SHOWN = 5; // the bell panel lists only the latest few notifications
 /** A lead given to me counts from when it was assigned; any other new lead (admins) from when it came in. */
 const isMine = (l: Lead, me?: string) => !!me && String(l.assignedUser || '') === me;
 const leadTime = (l: Lead, me?: string) => new Date(isMine(l, me) ? l.assignedAt || l.createdAt : l.createdAt).getTime();
@@ -148,6 +149,61 @@ export default function NotificationBell() {
     + enquiries.filter((a) => new Date(a.createdAt).getTime() > seenAt).length;
   const total = (data?.counts.overdue || 0) + (data?.counts.dueSoon || 0) + unreadLeads;
 
+  // Every notification in one list, newest first; the panel shows only the latest five.
+  const items: { key: string; time: number; node: ReactNode }[] = [];
+  if (data) {
+    data.newLeads.forEach((l) => {
+      const unread = leadTime(l, me) > highlightAfter;
+      const mine = isMine(l, me);
+      items.push({ key: `l${l._id}`, time: leadTime(l, me), node: (
+        <Link key={`l${l._id}`} href={`/leads/${l._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
+          <UserPlus className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-text-primary truncate">{mine ? 'New lead assigned' : 'New lead'}: <b>{l.name}</b></div>
+            <div className="text-[10px] text-text-muted truncate">
+              {[l.diseaseName, l.source, mine ? (l.assignedBy ? `by ${l.assignedBy}` : '') : (l.assignedTo ? `→ ${l.assignedTo}` : 'Unassigned')].filter(Boolean).join(' · ')} · {timeAgo(mine ? l.assignedAt || l.createdAt : l.createdAt)}
+            </div>
+          </div>
+          {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
+        </Link>
+      ) });
+    });
+    enquiries.forEach((a) => {
+      const time = new Date(a.createdAt).getTime();
+      const unread = time > highlightAfter;
+      items.push({ key: `e${a._id}`, time, node: (
+        <Link key={`e${a._id}`} href={`/leads/${a.lead._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
+          <Repeat className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs text-text-primary truncate">Repeat enquiry: <b>{a.lead.name}</b>{a.lead.enquiryCount ? ` (×${a.lead.enquiryCount})` : ''}</div>
+            <div className="text-[10px] text-text-muted truncate">
+              {[enquiryText(a.message || ''), a.lead.assignedTo ? `→ ${a.lead.assignedTo}` : 'Unassigned'].filter(Boolean).join(' · ')} · {timeAgo(a.createdAt)}
+            </div>
+          </div>
+          {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
+        </Link>
+      ) });
+    });
+    // A follow-up due within the hour is happening now, so it ranks as newest; an overdue one by its due time.
+    [...data.overdue.map((t) => ({ t, kind: 'overdue' as const })), ...data.dueSoon.map((t) => ({ t, kind: 'soon' as const }))].forEach(({ t, kind }) => {
+      items.push({ key: `t${t._id}`, time: kind === 'soon' ? Infinity : new Date(t.dueAt).getTime(), node: (
+        <Link key={`t${t._id}`} href={t.lead ? `/leads/${t.lead._id}` : '/tasks'} onClick={() => setOpen(false)} className="flex gap-3 px-4 py-3 hover:bg-card-bg-hover">
+          {kind === 'overdue' ? <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" /> : <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
+          <div className="min-w-0">
+            <div className="text-xs text-text-primary truncate">{t.title}</div>
+            <div className="text-[10px] text-text-muted">{kind === 'overdue' ? 'Overdue' : 'Due'} {timeAgo(t.dueAt)} · {t.type}</div>
+          </div>
+        </Link>
+      ) });
+    });
+  }
+  items.sort((a, b) => b.time - a.time);
+  const latest = items.slice(0, MAX_SHOWN);
+  const hidden = items.slice(MAX_SHOWN);
+  // Older items beyond what was loaded (e.g. more overdue follow-ups) count too.
+  const more = hidden.length + Math.max(0, (data?.counts.overdue || 0) - (data?.overdue.length || 0));
+  const moreHref = hidden.some((i) => i.key.startsWith('t')) || (data?.counts.overdue || 0) > (data?.overdue.length || 0) ? '/tasks' : '/leads';
+
   return (
     <div className="relative" ref={ref}>
       <button onClick={toggle} aria-label="Notifications" title={live ? 'Live notifications on' : 'Notifications'}
@@ -172,50 +228,10 @@ export default function NotificationBell() {
             </button>
           )}
           <div className="max-h-[min(420px,70vh)] overflow-y-auto divide-y divide-border-faint">
-            {data.newLeads.map((l) => {
-              const unread = leadTime(l, me) > highlightAfter;
-              const mine = isMine(l, me);
-              return (
-                <Link key={l._id} href={`/leads/${l._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
-                  <UserPlus className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs text-text-primary truncate">{mine ? 'New lead assigned' : 'New lead'}: <b>{l.name}</b></div>
-                    <div className="text-[10px] text-text-muted truncate">
-                      {[l.diseaseName, l.source, mine ? (l.assignedBy ? `by ${l.assignedBy}` : '') : (l.assignedTo ? `→ ${l.assignedTo}` : 'Unassigned')].filter(Boolean).join(' · ')} · {timeAgo(mine ? l.assignedAt || l.createdAt : l.createdAt)}
-                    </div>
-                  </div>
-                  {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
-                </Link>
-              );
-            })}
-            {enquiries.map((a) => {
-              const unread = new Date(a.createdAt).getTime() > highlightAfter;
-              return (
-                <Link key={a._id} href={`/leads/${a.lead._id}`} onClick={() => setOpen(false)} className={`flex gap-3 px-4 py-3 hover:bg-card-bg-hover ${unread ? 'bg-blue-500/5' : ''}`}>
-                  <Repeat className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs text-text-primary truncate">Repeat enquiry: <b>{a.lead.name}</b>{a.lead.enquiryCount ? ` (×${a.lead.enquiryCount})` : ''}</div>
-                    <div className="text-[10px] text-text-muted truncate">
-                      {[enquiryText(a.message || ''), a.lead.assignedTo ? `→ ${a.lead.assignedTo}` : 'Unassigned'].filter(Boolean).join(' · ')} · {timeAgo(a.createdAt)}
-                    </div>
-                  </div>
-                  {unread && <span className="w-2 h-2 rounded-full bg-blue-400 shrink-0 mt-1.5" aria-label="Unread" />}
-                </Link>
-              );
-            })}
-            {[...data.overdue.map((t) => ({ t, kind: 'overdue' as const })), ...data.dueSoon.map((t) => ({ t, kind: 'soon' as const }))].map(({ t, kind }) => (
-              <Link key={t._id} href={t.lead ? `/leads/${t.lead._id}` : '/tasks'} onClick={() => setOpen(false)}
-                className="flex gap-3 px-4 py-3 hover:bg-card-bg-hover">
-                {kind === 'overdue' ? <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" /> : <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />}
-                <div className="min-w-0">
-                  <div className="text-xs text-text-primary truncate">{t.title}</div>
-                  <div className="text-[10px] text-text-muted">{kind === 'overdue' ? 'Overdue' : 'Due'} {timeAgo(t.dueAt)} · {t.type}</div>
-                </div>
-              </Link>
-            ))}
-            {data.counts.overdue > data.overdue.length && (
-              <Link href="/tasks" onClick={() => setOpen(false)} className="block px-4 py-2.5 text-[11px] text-rose-400 hover:bg-card-bg-hover">
-                +{data.counts.overdue - data.overdue.length} more overdue follow-ups →
+            {latest.map((item) => item.node)}
+            {more > 0 && (
+              <Link href={moreHref} onClick={() => setOpen(false)} className="block px-4 py-2.5 text-[11px] text-text-muted hover:text-gold hover:bg-card-bg-hover">
+                +{more} older {more === 1 ? 'notification' : 'notifications'} · {moreHref === '/tasks' ? 'All tasks' : 'All leads'} →
               </Link>
             )}
             {data.newLeads.length === 0 && enquiries.length === 0 && data.overdue.length === 0 && data.dueSoon.length === 0 && (

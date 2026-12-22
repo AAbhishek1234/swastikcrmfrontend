@@ -303,6 +303,40 @@ async function download(path: string, fallbackName: string, inline = false) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+// ── File uploads ───────────────────────────────────────────────────────────
+
+type CloudSign = { enabled: true; cloudName: string; apiKey: string; timestamp: number; folder: string; type: string; signature: string; maxMb: number };
+
+/** Cloudinary keeps recordings and videos as "video", pictures as "image", everything else (PDF, Word…) as "raw". */
+const cloudResourceType = (f: File) => (/^(audio|video)\//.test(f.type) ? 'video' : /^image\/(png|jpe?g|gif|webp|heic|heif|bmp)$/.test(f.type) ? 'image' : 'raw');
+
+/**
+ * Uploads files to a lead: they go from the browser straight to Cloudinary (private files) with a
+ * signature from the backend, which then records them on the lead.
+ */
+async function uploadLeadFiles(leadId: string, files: File[], category: string): Promise<LeadFile[]> {
+  const sign = await request<CloudSign>('POST', `/api/leads/${leadId}/files/sign`, { files: files.map((f) => ({ name: f.name, size: f.size })) });
+  const results = await Promise.allSettled(files.map(async (f) => {
+    const fd = new FormData();
+    fd.append('file', f);
+    fd.append('api_key', sign.apiKey);
+    fd.append('timestamp', String(sign.timestamp));
+    fd.append('signature', sign.signature);
+    fd.append('folder', sign.folder);
+    fd.append('type', sign.type);
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${sign.cloudName}/${cloudResourceType(f)}/upload`, { method: 'POST', body: fd });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`${f.name}: ${j?.error?.message || 'upload failed'}`);
+    return { public_id: j.public_id, version: j.version, signature: j.signature, resource_type: j.resource_type, format: j.format || '', bytes: j.bytes, name: f.name, mimeType: f.type || 'application/octet-stream' };
+  }));
+  const done = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  const failed = results.flatMap((r) => (r.status === 'rejected' ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []));
+  // Record whatever reached Cloudinary, so nothing uploaded is left orphaned there; then report the rest.
+  const saved = done.length ? await request<LeadFile[]>('POST', `/api/leads/${leadId}/files/cloud`, { files: done, category }) : [];
+  if (failed.length) throw new Error(`Upload failed: ${failed.join('; ')}${saved.length ? ` (${saved.length} other file(s) uploaded)` : ''}`);
+  return saved;
+}
+
 // ── API ────────────────────────────────────────────────────────────────────
 
 export const CRM_API = {
@@ -340,12 +374,7 @@ export const CRM_API = {
 
   // Files
   listFiles: (id: string) => request<LeadFile[]>('GET', `/api/leads/${id}/files`),
-  uploadFiles: (id: string, files: File[], category = 'General') => {
-    const fd = new FormData();
-    files.forEach((f) => fd.append('files', f));
-    fd.append('category', category);
-    return request<LeadFile[]>('POST', `/api/leads/${id}/files`, fd);
-  },
+  uploadFiles: (id: string, files: File[], category = 'General') => uploadLeadFiles(id, files, category),
   downloadFile: (leadId: string, file: LeadFile, inline = false) => download(`/api/leads/${leadId}/files/${file._id}${inline ? '?inline=true' : ''}`, file.originalName, inline),
   deleteFile: (leadId: string, fileId: string) => request('DELETE', `/api/leads/${leadId}/files/${fileId}`),
   /** Loads a file into the browser and returns a local URL (for playing a recording in the page). */
