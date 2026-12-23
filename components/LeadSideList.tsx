@@ -166,8 +166,8 @@ export function LeadSideList({ currentId }: { currentId: string }) {
           <div className="grid grid-cols-2 gap-2">
             <Select className={cx('py-1.5 text-xs', activeCls(f.status))} value={f.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} aria-label="Stage" />
             {isManager
-              ? <Select className={cx('py-1.5 text-xs', activeCls(f.assignee))} value={f.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Agents" aria-label="Agent"
-                  options={[{ value: 'me', label: 'Me' }, { value: 'unassigned', label: 'Unassigned' }, ...userOpts]} />
+              ? <Select className={cx('py-1.5 text-xs', activeCls(f.assignee))} value={f.assignee === 'me' ? userId : f.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Agents" aria-label="Agent"
+                  options={[{ value: 'unassigned', label: 'Unassigned' }, ...userOpts]} />
               : <span />}
             <Select className={cx('py-1.5 text-xs', activeCls(f.source))} value={f.source || ''} onChange={(e) => setFilter('source', e.target.value)} placeholder="All sources" options={settings?.sources || []} aria-label="Lead source" />
             <Select className={cx('py-1.5 text-xs', activeCls((f.sort || 'newest') !== 'newest'))} value={f.sort || 'newest'} onChange={(e) => setFilter('sort', e.target.value)} options={sortOptions(isManager)} aria-label="Sort" />

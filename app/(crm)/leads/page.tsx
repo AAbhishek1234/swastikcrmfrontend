@@ -153,8 +153,8 @@ export default function LeadsPage() {
         {/* Filters used every day sit right here; the rest are in the Filters panel */}
         <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.status))} value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} aria-label="Stage" />
         {isManager && (
-          <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.assignee && filters.assignee !== 'unassigned'))} value={filters.assignee === 'unassigned' ? '' : filters.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Agents" aria-label="Agent"
-            options={[{ value: 'me', label: 'Me' }, ...userOpts]} />
+          <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.assignee && filters.assignee !== 'unassigned'))} value={filters.assignee === 'unassigned' ? '' : filters.assignee === 'me' ? userId : filters.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Agents" aria-label="Agent"
+            options={userOpts} />
         )}
         <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.source))} value={filters.source || ''} onChange={(e) => setFilter('source', e.target.value)} placeholder="All sources" options={settings?.sources || []} aria-label="Lead source" />
         <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-44 py-2.5', activeCls((filters.sort || 'newest') !== 'newest'))} value={filters.sort || 'newest'} onChange={(e) => setFilter('sort', e.target.value)} options={SORT_OPTIONS(isManager)} aria-label="Sort" />
