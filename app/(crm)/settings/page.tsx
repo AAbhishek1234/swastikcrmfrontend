@@ -1,25 +1,33 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, Trash2, ArrowUp, ArrowDown, Save, Pencil, CheckCircle2, XCircle, Copy } from 'lucide-react';
-import { CRM_API, Settings, OfficeNetwork, Stage, CustomField, Template, DiseaseGroup, Doctor, errMsg, BACKEND_BASE_URL } from '../../../lib/api';
+import {
+  Plus, Trash2, ArrowUp, ArrowDown, Save, Pencil, CheckCircle2, XCircle, Copy, Upload, Download,
+  Workflow, Eye, Tags, ListPlus, Shuffle, MessageSquareText, Plug, ShieldCheck, ArrowDownUp,
+} from 'lucide-react';
+import { CRM_API, Settings, LeadFilters, OfficeNetwork, Stage, CustomField, Template, DiseaseGroup, Doctor, errMsg, BACKEND_BASE_URL } from '../../../lib/api';
 import { useCrm, useAppDispatch } from '../../../lib/store/store';
 import { setSettings } from '../../../lib/store/slices/crmSlice';
-import { Button, Card, Field, Input, Select, Textarea, Tabs, Modal, Tag, Empty, cx } from '../../../components/ui';
+import { Button, Card, Field, Input, Select, Textarea, Modal, Tag, Empty, cx } from '../../../components/ui';
 
-type TabKey = 'pipeline' | 'eyecare' | 'lists' | 'fields' | 'assign' | 'templates' | 'integrations' | 'network';
+type TabKey = 'pipeline' | 'eyecare' | 'lists' | 'fields' | 'assign' | 'templates' | 'integrations' | 'network' | 'data';
 
-const SETTINGS_TABS: { value: TabKey; label: string }[] = [
-  { value: 'pipeline', label: 'Pipeline stages' },
-  { value: 'eyecare', label: 'Eye care' },
-  { value: 'lists', label: 'Sources & tags' },
-  { value: 'fields', label: 'Custom fields' },
-  { value: 'assign', label: 'Lead distribution' },
-  { value: 'templates', label: 'Templates' },
-  { value: 'integrations', label: 'Integrations' },
-  { value: 'network', label: 'Office network' },
+type SettingsTab = { value: TabKey; label: string; short: string; hint: string; icon: React.ElementType };
+const SETTINGS_TABS: SettingsTab[] = [
+  { value: 'pipeline', label: 'Pipeline stages', short: 'Pipeline', hint: 'Order, colour and type of each stage', icon: Workflow },
+  { value: 'eyecare', label: 'Eye care', short: 'Eye care', hint: 'Diseases, doctors, hospitals and appointment types', icon: Eye },
+  { value: 'lists', label: 'Sources & tags', short: 'Sources & tags', hint: 'Lead sources, tags and lost reasons', icon: Tags },
+  { value: 'fields', label: 'Custom fields', short: 'Custom fields', hint: 'Extra details to keep on every lead', icon: ListPlus },
+  { value: 'assign', label: 'Lead distribution', short: 'Distribution', hint: 'Share new leads between agents in turn', icon: Shuffle },
+  { value: 'templates', label: 'Templates', short: 'Templates', hint: 'Ready-made WhatsApp, SMS and email messages', icon: MessageSquareText },
+  { value: 'integrations', label: 'Integrations', short: 'Integrations', hint: 'Meta Lead Ads and website forms', icon: Plug },
+  { value: 'network', label: 'Office network', short: 'Office network', hint: 'Let agents use the CRM only from the office', icon: ShieldCheck },
+  { value: 'data', label: 'Import / Export', short: 'Import / Export', hint: 'Bring leads in from CSV or download them', icon: ArrowDownUp },
 ];
+
+// Tabs that save on their own, so the shared "Save settings" bar is hidden on them
+const SELF_SAVING: TabKey[] = ['templates', 'integrations', 'network', 'data'];
 
 function ListEditor({ label, items, onChange, placeholder }: { label: string; items: string[]; onChange: (v: string[]) => void; placeholder: string }) {
   const [val, setVal] = useState('');
@@ -113,7 +121,7 @@ export default function SettingsPage() {
   const setDoctor = (i: number, patch: Partial<Doctor>) => setS({ ...s, doctors: doctors.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
   const setField = (i: number, patch: Partial<CustomField>) => setS({ ...s, customFields: s.customFields.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
 
-  const saveBar = isAdmin && tab !== 'templates' && tab !== 'integrations' && tab !== 'network' && (
+  const saveBar = isAdmin && !SELF_SAVING.includes(tab) && (
     <div className="sticky bottom-0 z-10 -mx-4 px-4 py-3 bg-bg-primary/90 backdrop-blur-md border-t border-border-subtle sm:static sm:mx-0 sm:p-0 sm:bg-transparent sm:backdrop-blur-none sm:border-0 flex justify-end">
       <Button variant="primary" className="w-full sm:w-auto" loading={saving} onClick={save}><Save className="w-4 h-4" />Save settings</Button>
     </div>
@@ -121,14 +129,26 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-5 animate-in fade-in duration-200">
-      {/* Phones get a dropdown so no section hides off-screen; larger screens keep the tab bar */}
-      <Field label="Section" className="sm:hidden">
-        <Select value={tab} onChange={(e) => setTab(e.target.value as TabKey)} options={SETTINGS_TABS} />
-      </Field>
-      <div className="hidden sm:block">
-        <Tabs<TabKey> wrap value={tab} onChange={setTab} tabs={SETTINGS_TABS} />
+      {/* Every section is always visible: icon over name, 9 in a row on laptops, 5 per row on tablets, 3 on phones */}
+      <div role="tablist" aria-label="Settings sections"
+        className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1 p-1 rounded-2xl bg-card-bg border border-border-subtle shadow-sm">
+        {SETTINGS_TABS.map((t) => {
+          const Icon = t.icon; const on = t.value === tab;
+          return (
+            <button key={t.value} type="button" role="tab" aria-selected={on} title={`${t.label}: ${t.hint}`} onClick={() => setTab(t.value)}
+              className={cx('group flex min-w-0 flex-col items-center justify-center gap-1 px-1.5 py-1.5 rounded-xl text-[12px] leading-tight text-center cursor-pointer transition-all duration-150',
+                on ? 'bg-gold text-bg-primary shadow-md shadow-gold/25 font-semibold' : 'text-text-secondary hover:text-text-primary hover:bg-card-bg-hover')}>
+              <span className={cx('flex h-6 w-6 items-center justify-center rounded-md transition-colors',
+                on ? 'bg-white/20' : 'bg-bg-primary/60 border border-border-faint text-text-muted group-hover:text-gold group-hover:border-gold/30')}>
+                <Icon className="w-3.5 h-3.5" />
+              </span>
+              <span className="w-full truncate">{t.short}</span>
+            </button>
+          );
+        })}
       </div>
-      {!isAdmin && tab !== 'templates' && tab !== 'integrations' && tab !== 'network' && <p className="text-xs text-amber-400">Only admins can change these settings.</p>}
+      <p className="-mt-2 px-1 text-xs text-text-muted">{SETTINGS_TABS.find((t) => t.value === tab)?.hint}</p>
+      {!isAdmin && !SELF_SAVING.includes(tab) && <p className="text-xs text-amber-400">Only admins can change these settings.</p>}
 
       {tab === 'pipeline' && (
         <Card title="Stages" action={<Button size="sm" onClick={() => { setS({ ...s, stages: [...s.stages, { name: 'New stage', color: '#64748B', category: 'open' }] }); setOriginalNames([...originalNames, '']); }}><Plus className="w-3.5 h-3.5" />Add stage</Button>}>
@@ -243,6 +263,85 @@ export default function SettingsPage() {
       {tab === 'templates' && <TemplatesTab />}
       {tab === 'integrations' && <IntegrationsTab settings={s} />}
       {tab === 'network' && (isAdmin ? <OfficeNetworkTab initial={s.officeNetwork} /> : <p className="text-xs text-amber-400">Only admins can manage the office network.</p>)}
+      {tab === 'data' && <ImportExportTab settings={s} users={users} />}
+    </div>
+  );
+}
+
+const readDelimited = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error('Failed to read file'));
+  reader.onload = (ev) => {
+    const buf = ev.target?.result as ArrayBuffer;
+    const b = new Uint8Array(buf);
+    // Meta Ads Manager exports are UTF-16 LE with a BOM
+    const enc = b[0] === 0xFF && b[1] === 0xFE ? 'UTF-16LE' : b[0] === 0xFE && b[1] === 0xFF ? 'UTF-16BE' : 'UTF-8';
+    resolve(new TextDecoder(enc).decode(buf));
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+/** CSV import and export of leads (moved here from the Leads page). */
+function ImportExportTab({ settings, users }: { settings: Settings; users: { _id: string; name?: string; username: string }[] }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<{ total: number; inserted: number; skipped: number; failed: number; errors: string[] } | null>(null);
+  const [exp, setExp] = useState<LeadFilters>({});
+  const [exporting, setExporting] = useState(false);
+
+  const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true); setResult(null);
+    const id = toast.loading(`Importing "${file.name}"...`);
+    try {
+      const r = await CRM_API.importLeadsFromCSV(await readDelimited(file));
+      setResult(r);
+      toast.success(`Import complete: ${r.inserted} new, ${r.skipped} duplicate${r.failed ? `, ${r.failed} failed` : ''}`, { id, duration: 7000 });
+    } catch (err) { toast.error(errMsg(err), { id }); } finally { setImporting(false); }
+  };
+
+  const onExport = async () => {
+    setExporting(true);
+    const id = toast.loading('Preparing export...');
+    try { await CRM_API.exportLeads(exp); toast.success('Export downloaded', { id }); } catch (e) { toast.error(errMsg(e), { id }); } finally { setExporting(false); }
+  };
+  const setE = (k: keyof LeadFilters, v: string) => setExp((f) => ({ ...f, [k]: v || undefined }));
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <Card title="Import leads">
+        <p className="text-xs text-text-muted mb-3">
+          Upload a CSV with columns such as Name, Phone, Email, City, Source, or a lead export from Meta Ads Manager.
+          Numbers already in the CRM are skipped. New leads are shared out by the lead distribution rules.
+        </p>
+        <input ref={fileRef} type="file" accept=".csv,.tsv,.txt" className="hidden" onChange={onImport} />
+        <Button variant="primary" loading={importing} onClick={() => fileRef.current?.click()}><Upload className="w-4 h-4" />Choose CSV file</Button>
+        {result && (
+          <div className="mt-4 text-xs space-y-1">
+            <div><span className="text-text-primary font-semibold">{result.inserted}</span> new · {result.skipped} duplicate · {result.failed} failed · {result.total} rows</div>
+            {result.errors.length > 0 && (
+              <ul className="list-disc pl-5 text-rose-400 max-h-40 overflow-auto">{result.errors.slice(0, 50).map((x, i) => <li key={i}>{x}</li>)}</ul>
+            )}
+          </div>
+        )}
+      </Card>
+      <Card title="Export leads">
+        <p className="text-xs text-text-muted mb-3">Downloads a CSV. Leave everything as it is to export all leads.</p>
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <Field label="Owner">
+            <Select value={exp.assignee || ''} onChange={(e) => setE('assignee', e.target.value)} placeholder="Everyone"
+              options={[{ value: 'unassigned', label: 'Unassigned' }, ...users.map((u) => ({ value: u._id, label: u.name || u.username }))]} />
+          </Field>
+          <Field label="Stage"><Select value={exp.status || ''} onChange={(e) => setE('status', e.target.value)} placeholder="All" options={settings.stages.map((x) => x.name)} /></Field>
+          <Field label="Lead source"><Select value={exp.source || ''} onChange={(e) => setE('source', e.target.value)} placeholder="All" options={settings.sources || []} /></Field>
+          <Field label="Tag"><Select value={exp.tag || ''} onChange={(e) => setE('tag', e.target.value)} placeholder="Any" options={settings.tags || []} /></Field>
+          <Field label="Lead date from"><Input type="date" value={exp.dateFrom || ''} onChange={(e) => setE('dateFrom', e.target.value)} /></Field>
+          <Field label="Lead date to"><Input type="date" value={exp.dateTo || ''} onChange={(e) => setE('dateTo', e.target.value)} /></Field>
+        </div>
+        <Button variant="primary" loading={exporting} onClick={onExport}><Download className="w-4 h-4" />Export CSV</Button>
+      </Card>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import Cookies from 'js-cookie';
+import { DEVICE_BLOCKED_KEY, LAPTOP_ONLY_CODE } from './device';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -219,8 +220,9 @@ async function request<T = unknown>(method: string, path: string, body?: unknown
     const err = await res.json().catch(() => ({}));
     const details = err?.error?.details;
     // A sales executive who left the office network: end the session; the login page explains why.
-    if (res.status === 403 && details?.code === 'OFFICE_NETWORK_ONLY' && typeof window !== 'undefined') {
-      sessionStorage.setItem(NETWORK_BLOCKED_KEY, '1');
+    // An agent on a phone or tablet: same, the CRM is for laptops only for agents.
+    if (res.status === 403 && (details?.code === 'OFFICE_NETWORK_ONLY' || details?.code === LAPTOP_ONLY_CODE) && typeof window !== 'undefined') {
+      sessionStorage.setItem(details.code === LAPTOP_ONLY_CODE ? DEVICE_BLOCKED_KEY : NETWORK_BLOCKED_KEY, '1');
       Cookies.remove('token');
       window.location.replace('/login?expired=1');
     }

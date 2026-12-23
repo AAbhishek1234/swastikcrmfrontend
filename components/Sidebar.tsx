@@ -45,7 +45,7 @@ export default function Sidebar({ mobileOpen = false, onClose }: { mobileOpen?: 
     <aside className={`flex flex-col bg-bg-secondary border-r border-border-subtle transition-all duration-300 h-[100dvh] shrink-0
       fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] ${mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}
       lg:sticky lg:top-0 lg:z-auto lg:translate-x-0 lg:shadow-none lg:max-w-none ${collapsed ? 'lg:w-20' : 'lg:w-64'}`}>
-      <div className="flex items-center justify-between p-5 border-b border-border-subtle h-20">
+      <div className="flex items-center justify-between px-5 border-b border-border-subtle h-14 lg:h-16 shrink-0">
         {!collapsed && (
           <Link href="/dashboard" onClick={onClose} className="flex items-center gap-2.5 min-w-0">
             <span className="w-10 h-10 rounded-xl bg-white border border-border-subtle flex items-center justify-center shrink-0 p-0.5">

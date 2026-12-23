@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { loginUser, clearError } from '../../lib/store/slices/authSlice';
 import { RootState, AppDispatch } from '../../lib/store/store';
 import { Spinner } from '../../components/ui';
+import { DEVICE_BLOCKED_KEY, LAPTOP_ONLY_MESSAGE } from '../../lib/device';
 
 type FieldErrors = { username?: string; password?: string };
 
@@ -39,6 +40,12 @@ export default function LoginPage() {
     sessionStorage.removeItem('crm-network-blocked');
     toast.error('The CRM can only be used from the office network. Connect to the office WiFi and sign in again.', { duration: 10000 });
   }, []);
+  // Signed out because an agent opened the CRM on a phone or tablet
+  useEffect(() => {
+    if (!sessionStorage.getItem(DEVICE_BLOCKED_KEY)) return;
+    sessionStorage.removeItem(DEVICE_BLOCKED_KEY);
+    toast.error(LAPTOP_ONLY_MESSAGE, { duration: 10000 });
+  }, []);
   // Full page load, not router.push: the client router may hold a "/dashboard → /login" redirect it
   // cached while signed out (proxy.ts), and would replay it instead of asking the server again.
   useEffect(() => { if (isAuthenticated) window.location.replace('/dashboard'); }, [isAuthenticated]);
@@ -63,7 +70,8 @@ export default function LoginPage() {
       // The effect above navigates once isAuthenticated flips.
     } catch (err: unknown) {
       const msg = typeof err === 'string' ? err : 'Login failed. Please check credentials.';
-      toast.error(msg);
+      // The device message (agent on a phone or tablet) stays up longer so it can be read
+      toast.error(msg, msg === LAPTOP_ONLY_MESSAGE ? { duration: 10000 } : undefined);
     }
   };
 

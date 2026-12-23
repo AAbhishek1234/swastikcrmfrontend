@@ -1,4 +1,5 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
+import { DEVICE_BLOCKED_KEY, LAPTOP_ONLY_CODE } from '../../device';
 import Cookies from 'js-cookie';
 
 import type { UserState } from '../../api';
@@ -37,6 +38,8 @@ export const verifySession = createAsyncThunk<UserState, void, { rejectValue: st
       const err = await res.json().catch(() => ({}));
       // Outside the office network: the CRM layout sends the user to /login, which explains why
       if (err?.error?.details?.code === 'OFFICE_NETWORK_ONLY') sessionStorage.setItem('crm-network-blocked', '1');
+      // An agent on a phone or tablet: the login page explains that agents use a laptop
+      if (err?.error?.details?.code === LAPTOP_ONLY_CODE) sessionStorage.setItem(DEVICE_BLOCKED_KEY, '1');
       return rejectWithValue(err?.error?.message || 'Session invalid');
     }
 

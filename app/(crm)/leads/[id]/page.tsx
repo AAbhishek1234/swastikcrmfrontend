@@ -64,6 +64,8 @@ export default function LeadProfilePage() {
   const myName = user?.name || user?.username || '';
 
   const [lead, setLead] = useState<Lead | null>(null);
+  // Keep the lead list on the left in step (stage, owner, follow-up shown there)
+  useEffect(() => { if (lead) window.dispatchEvent(new CustomEvent('crm:lead-updated', { detail: lead })); }, [lead]);
   const [error, setError] = useState('');
   const [timeline, setTimeline] = useState<Activity[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -173,17 +175,17 @@ export default function LeadProfilePage() {
   const editBtn = <button onClick={() => setEditOpen(true)} className="text-xs text-gold cursor-pointer">Edit</button>;
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-200">
+    <div className="space-y-4 animate-in fade-in duration-200">
       <input ref={fileRef} type="file" multiple className="hidden" onChange={onUpload} />
 
       {/* Header */}
-      <div className="bg-card-bg border border-border-subtle rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-start gap-3 sm:gap-4">
+      <div className="bg-card-bg border border-border-subtle rounded-2xl p-4">
+        <div className="flex flex-wrap items-start gap-3">
           <Link href="/leads" aria-label="Back to leads" className="p-2 rounded-xl border border-border-subtle hover:bg-card-bg-hover !text-text-secondary"><ArrowLeft className="w-4 h-4" /></Link>
-          <div className="hidden sm:block"><Avatar name={lead.name} size="lg" /></div>
+          <div className="hidden sm:block"><Avatar name={lead.name} size="md" /></div>
           <div className="flex-1 min-w-0 sm:min-w-[220px]">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl sm:text-2xl text-text-primary font-semibold break-words">{lead.name}</h1>
+              <h1 className="text-xl text-text-primary font-semibold break-words leading-tight">{lead.name}</h1>
               <StageBadge status={lead.leadStatus} />
               <PriorityBadge priority={lead.priority} />
               {lead.paymentMode && (
@@ -217,29 +219,29 @@ export default function LeadProfilePage() {
             </div>
             {lead.tags.length > 0 && <div className="flex flex-wrap gap-1.5 mt-2">{lead.tags.map((t) => <Tag key={t}>{t}</Tag>)}</div>}
           </div>
-          {/* Phones: a 4-column grid of icon-over-label buttons; larger screens: one wrapping row */}
-          <div className="grid grid-cols-4 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap">
-            <Button variant="success" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => startCall(lead)}><Phone className="w-4 h-4" />Call</Button>
+          {/* Actions on their own row. Phones: a 4-column grid of icon-over-label buttons; larger screens: one compact row */}
+          <div className="grid grid-cols-4 gap-2 sm:gap-1.5 w-full sm:flex sm:flex-wrap sm:items-center sm:pt-3 sm:border-t sm:border-border-faint">
+            <Button variant="success" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px]" onClick={() => startCall(lead)}><Phone className="w-4 h-4" />Call</Button>
             {/* WhatsApp opens the chat straight away; the small corner button sends a template instead */}
             <div className="relative flex">
-              <Button className="w-full max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:pr-5" onClick={() => openWhatsAppChat(lead, loadTimeline)} title={`Open WhatsApp chat with ${lead.phone}`}><WhatsAppIcon className={WHATSAPP_GREEN} />WhatsApp</Button>
+              <Button className="w-full max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px] sm:pr-4" onClick={() => openWhatsAppChat(lead, loadTimeline)} title={`Open WhatsApp chat with ${lead.phone}`}><WhatsAppIcon className={WHATSAPP_GREEN} />WhatsApp</Button>
               <button type="button" onClick={() => setMsg('whatsapp')} title="Send a WhatsApp template" aria-label="Send a WhatsApp template"
                 className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full border border-border-subtle bg-card-bg shadow-sm flex items-center justify-center text-[#25D366] hover:border-[#25D366] hover:bg-[#25D366]/10 cursor-pointer">
                 <FileText className="w-3 h-3" />
               </button>
             </div>
-            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('email')} disabled={!lead.email} title={lead.email ? '' : 'No email on this lead'}><Mail className="w-4 h-4 text-sky-400" />Email</Button>
-            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setMsg('sms')}><MessageSquare className="w-4 h-4 text-indigo-400" />SMS</Button>
-            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setTaskModal({ open: true })}><CalendarPlus className="w-4 h-4" />Follow-up</Button>
-            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px]" onClick={() => setActivityOpen(true)}><ClipboardEdit className="w-4 h-4" /><span className="sm:hidden">Activity</span><span className="hidden sm:inline">Log activity</span></Button>
-            <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>
-            {isManager && <Button variant="ghost" onClick={deleteLead} aria-label="Delete lead" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] max-sm:border max-sm:border-border-subtle hover:!text-rose-400"><Trash2 className="w-4 h-4" /><span className="sm:hidden">Delete</span></Button>}
+            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px]" onClick={() => setMsg('email')} disabled={!lead.email} title={lead.email ? '' : 'No email on this lead'}><Mail className="w-4 h-4 text-sky-400" />Email</Button>
+            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px]" onClick={() => setMsg('sms')}><MessageSquare className="w-4 h-4 text-indigo-400" />SMS</Button>
+            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px]" onClick={() => setTaskModal({ open: true })}><CalendarPlus className="w-4 h-4" />Follow-up</Button>
+            <Button className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px]" onClick={() => setActivityOpen(true)}><ClipboardEdit className="w-4 h-4" /><span className="@3xl:hidden">Activity</span><span className="hidden @3xl:inline">Log activity</span></Button>
+            <Button variant="ghost" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px] max-sm:border max-sm:border-border-subtle sm:!px-2" onClick={() => setEditOpen(true)} aria-label="Edit lead"><Pencil className="w-4 h-4" /><span className="sm:hidden">Edit</span></Button>
+            {isManager && <Button variant="ghost" onClick={deleteLead} aria-label="Delete lead" className="max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-[11px] sm:px-2.5 sm:py-1.5 sm:gap-1.5 sm:text-[13px] max-sm:border max-sm:border-border-subtle sm:!px-2 hover:!text-rose-400"><Trash2 className="w-4 h-4" /><span className="sm:hidden">Delete</span></Button>}
           </div>
         </div>
 
         {/* Patient journey: open stages as a progress track, closing stages below */}
-        <div className="mt-4 sm:mt-5 rounded-2xl border border-border-subtle bg-bg-primary/40 p-3 sm:p-4">
-          <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
+        <div className="mt-4 rounded-xl border border-border-subtle bg-bg-primary/40 p-3">
+          <div className="flex items-center justify-between gap-2 mb-3">
             <span className="text-[10px] uppercase tracking-wider font-semibold text-text-muted">Patient journey</span>
             <span className="text-[11px] font-medium text-text-muted">
               {category === 'open' && currentIdx >= 0 ? `Step ${currentIdx + 1} of ${openStages.length}` : category === 'won' ? 'Completed' : 'Closed'}
@@ -281,7 +283,7 @@ export default function LeadProfilePage() {
               })}
             </ol>
           </div>
-          <div className="mt-3 sm:mt-4 pt-3 border-t border-border-faint flex flex-wrap items-center gap-2">
+          <div className="mt-3 pt-3 border-t border-border-faint flex flex-wrap items-center gap-2">
             <span className="text-[10px] uppercase tracking-wider font-semibold text-text-muted mr-1 basis-full sm:basis-auto">Close as</span>
             {closedStages.map((s) => {
               const isCurrent = s.name === lead.leadStatus;
@@ -313,9 +315,10 @@ export default function LeadProfilePage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-5">
+      {/* Columns follow the width this page gets (it is narrower when the lead list is open beside it) */}
+      <div className="grid grid-cols-1 @4xl:grid-cols-3 gap-4">
         {/* Main column */}
-        <div className="xl:col-span-2 space-y-4">
+        <div className="@4xl:col-span-2 space-y-4 min-w-0">
           <Tabs<TabKey> phoneGrid value={tab} onChange={setTab} tabs={[
             { value: 'timeline', label: `Activity (${timeline.length})` },
             { value: 'notes', label: `Notes (${lead.notes.length})` },

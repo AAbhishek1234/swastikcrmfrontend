@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
-  Search, Upload, UserPlus, Download, ChevronLeft, ChevronRight, SlidersHorizontal, X, Users, RefreshCw, StickyNote, PhoneOff,
+  Search, UserPlus, ChevronLeft, ChevronRight, SlidersHorizontal, X, Users, RefreshCw, StickyNote, PhoneOff,
 } from 'lucide-react';
 import { CRM_API, Lead, LeadFilters, Pagination, errMsg, timeAgo, formatINR, formatDateTime } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
@@ -12,40 +12,22 @@ import { Button, Select, Input, StageBadge, PriorityBadge, Tag, Loading, Empty, 
 import { LEAD_SEARCH_ID } from '../../../components/KeyboardShortcuts';
 import { LeadFormModal, QuickContact, FollowUpLabel, useCallFlow, openWhatsAppChat } from '../../../components/LeadActions';
 import { QuickRemark } from '../../../components/QuickRemark';
-
-const FILTER_KEYS: (keyof LeadFilters)[] = [
-  'status', 'source', 'assignee', 'priority', 'tag', 'followUp', 'dateFrom', 'dateTo', 'untouched', 'sort', 'search',
-  'diseaseCategory', 'diseaseName', 'appointmentType', 'paymentMode', 'lostReason', 'city', 'hospital', 'doctor', 'referralAgent',
-  'ageMin', 'ageMax', 'appointmentFrom', 'appointmentTo', 'surgeryFrom', 'surgeryTo', 'wonFrom', 'wonTo',
-];
+import { FILTER_KEYS, QUICK_KEYS as TOOLBAR_KEYS, loadLeadView, saveLeadView, activeCls, sortOptions as SORT_OPTIONS } from '../../../lib/leadFilters';
 
 const shortDate = (d?: string | null) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 /** Text filter that applies on Enter or when the field loses focus, so the list does not reload on every keystroke. */
 function TextFilter({ value, onCommit, placeholder, type = 'text' }: { value?: string; onCommit: (v: string) => void; placeholder?: string; type?: string }) {
   return (
-    <Input key={value || ''} type={type} defaultValue={value || ''} placeholder={placeholder}
+    <Input key={value || ''} type={type} defaultValue={value || ''} placeholder={placeholder} className={activeCls(value)}
       onBlur={(e) => { if (e.target.value.trim() !== (value || '')) onCommit(e.target.value.trim()); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
   );
 }
 
-const readDelimited = (file: File) => new Promise<string>((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onerror = () => reject(new Error('Failed to read file'));
-  reader.onload = (ev) => {
-    const buf = ev.target?.result as ArrayBuffer;
-    const b = new Uint8Array(buf);
-    // Meta Ads Manager exports are UTF-16 LE with a BOM
-    const enc = b[0] === 0xFF && b[1] === 0xFE ? 'UTF-16LE' : b[0] === 0xFE && b[1] === 0xFF ? 'UTF-16BE' : 'UTF-8';
-    resolve(new TextDecoder(enc).decode(buf));
-  };
-  reader.readAsArrayBuffer(file);
-});
-
 export default function LeadsPage() {
   const router = useRouter();
-  const { settings, users, isManager, isAdmin, stageCategory } = useCrm();
+  const { settings, users, user, isManager, isAdmin, stageCategory } = useCrm();
 
   const [filters, setFilters] = useState<LeadFilters>({ sort: 'newest' });
   const [searchInput, setSearchInput] = useState('');
@@ -62,19 +44,23 @@ export default function LeadsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [bulk, setBulk] = useState<{ action: string; value: string } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const userId = user?._id ? String(user._id) : '';
 
-  // Initial filters from the URL (links from dashboard / reports)
+  // Initial filters: a link with filters in the URL (dashboard / reports) wins, otherwise the ones saved last time
   useEffect(() => {
+    if (ready || !userId) return;
     const p = new URLSearchParams(window.location.search);
+    const fromUrl = FILTER_KEYS.some((k) => p.get(k));
+    const saved = loadLeadView(userId);
+    const src: Record<string, string | null | undefined> = fromUrl ? Object.fromEntries(p.entries()) : (saved.filters as Record<string, string>);
     const f: LeadFilters = { sort: 'newest' };
-    FILTER_KEYS.forEach((k) => { const v = p.get(k); if (v) (f as Record<string, string>)[k] = v; });
+    FILTER_KEYS.forEach((k) => { const v = src[k]; if (v) (f as Record<string, string>)[k] = String(v); });
     setFilters(f);
     setSearchInput(f.search || '');
-    if (Object.keys(f).length > 2) setShowFilters(true);
+    if ([25, 50, 100, 200].includes(Number(saved.limit))) setLimit(Number(saved.limit));
+    if (FILTER_KEYS.some((k) => !TOOLBAR_KEYS.includes(k) && f[k])) setShowFilters(true);
     setReady(true);
-  }, []);
+  }, [userId, ready]);
 
   // Debounced search
   useEffect(() => {
@@ -93,7 +79,8 @@ export default function LeadsPage() {
     FILTER_KEYS.forEach((k) => { const v = filters[k]; if (v && !(k === 'sort' && v === 'newest')) p.set(k, String(v)); });
     const q = p.toString();
     window.history.replaceState(null, '', q ? `/leads?${q}` : '/leads');
-  }, [filters, ready]);
+    saveLeadView(userId, { filters, limit });
+  }, [filters, limit, ready, userId]);
 
   useEffect(() => {
     if (!ready) return;
@@ -107,6 +94,16 @@ export default function LeadsPage() {
   }, [filters, page, limit, refresh, ready]);
 
   const reload = useCallback(() => setRefresh((r) => r + 1), []);
+  // Number on the Unassigned button (admins only); refreshed whenever the list loads
+  const [unassignedCount, setUnassignedCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isManager || !ready) return;
+    let cancelled = false;
+    CRM_API.getLeads({ assignee: 'unassigned', page: 1, limit: 1 })
+      .then((d) => { if (!cancelled) setUnassignedCount(d.pagination.totalLeads); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isManager, ready, leads]);
   // A lead was just assigned to me (live event from the notification bell): refresh the list.
   useEffect(() => {
     window.addEventListener('crm:lead-assigned', reload);
@@ -118,7 +115,10 @@ export default function LeadsPage() {
   const mergeLead = (u: Lead) => setLeads((ls) => ls.map((x) => (x._id === u._id ? { ...x, ...u } : x)));
   const setFilter = (k: keyof LeadFilters, v: string) => { setFilters((f) => ({ ...f, [k]: v || undefined })); setPage(1); setSelected(new Set()); };
   const activeCount = FILTER_KEYS.filter((k) => k !== 'sort' && k !== 'search' && filters[k]).length;
-  const clearFilters = () => { setFilters({ sort: filters.sort }); setSearchInput(''); setPage(1); };
+  // Count shown on the Filters button: only the filters inside the panel
+  const panelCount = FILTER_KEYS.filter((k) => !TOOLBAR_KEYS.includes(k) && filters[k]).length;
+  const anyFilter = activeCount > 0 || !!filters.search || (filters.sort || 'newest') !== 'newest';
+  const clearFilters = () => { setFilters({ sort: 'newest' }); setSearchInput(''); setPage(1); setSelected(new Set()); };
 
   const allOnPage = leads.length > 0 && leads.every((l) => selected.has(l._id));
   const toggleAll = () => {
@@ -139,97 +139,77 @@ export default function LeadsPage() {
     } catch (e) { toast.error(errMsg(e)); } finally { setBulkBusy(false); }
   };
 
-  const onImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setImporting(true);
-    const id = toast.loading(`Importing "${file.name}"...`);
-    try {
-      const content = await readDelimited(file);
-      const r = await CRM_API.importLeadsFromCSV(content);
-      toast.success(`Import complete — ${r.inserted} new, ${r.skipped} duplicate${r.failed ? `, ${r.failed} failed` : ''}`, { id, duration: 7000 });
-      reload();
-    } catch (err) { toast.error(errMsg(err), { id }); } finally { setImporting(false); }
-  };
-
-  const onExport = async () => {
-    const id = toast.loading('Preparing export...');
-    try { await CRM_API.exportLeads(filters); toast.success('Export downloaded', { id }); } catch (e) { toast.error(errMsg(e), { id }); }
-  };
-
   const stageNames = (settings?.stages || []).map((s) => s.name);
   const userOpts = users.map((u) => ({ value: u._id, label: u.name || u.username }));
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
-      <input ref={fileRef} type="file" accept=".csv,.tsv,.txt" className="hidden" onChange={onImport} />
-
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 basis-full sm:basis-auto min-w-0 sm:min-w-[240px]">
           <Search className="w-4 h-4 absolute left-3.5 top-3 text-text-muted" />
           <Input id={LEAD_SEARCH_ID} value={searchInput} onChange={(e) => setSearchInput(e.target.value)} placeholder="Search name, phone, lead ID, disease, doctor, hospital..." className="pl-10 py-2.5" />
         </div>
-        <Select className="flex-1 min-w-[9rem] sm:flex-none sm:w-44 py-2.5" value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} />
-        <Button onClick={() => setShowFilters(!showFilters)} className={activeCount ? 'border-gold text-gold' : ''}>
-          <SlidersHorizontal className="w-4 h-4" />Filters{activeCount ? ` (${activeCount})` : ''}
-        </Button>
-        <Button onClick={reload} title="Refresh" aria-label="Refresh"><RefreshCw className="w-4 h-4" /></Button>
-        {/* Import / export are for managers and admins only */}
+        {/* Filters used every day sit right here; the rest are in the Filters panel */}
+        <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.status))} value={filters.status || ''} onChange={(e) => setFilter('status', e.target.value)} placeholder="All stages" options={stageNames} aria-label="Stage" />
         {isManager && (
-          <>
-            <Button onClick={() => fileRef.current?.click()} loading={importing} title="CSV with Name, Phone, Email, City, Source... or a Meta Lead Ads export"><Upload className="w-4 h-4" />Import</Button>
-            <Button onClick={onExport}><Download className="w-4 h-4" />Export</Button>
-          </>
+          <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.assignee && filters.assignee !== 'unassigned'))} value={filters.assignee === 'unassigned' ? '' : filters.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Agents" aria-label="Agent"
+            options={[{ value: 'me', label: 'Me' }, ...userOpts]} />
         )}
+        <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-40 py-2.5', activeCls(filters.source))} value={filters.source || ''} onChange={(e) => setFilter('source', e.target.value)} placeholder="All sources" options={settings?.sources || []} aria-label="Lead source" />
+        <Select className={cx('flex-1 min-w-[9rem] sm:flex-none sm:w-44 py-2.5', activeCls((filters.sort || 'newest') !== 'newest'))} value={filters.sort || 'newest'} onChange={(e) => setFilter('sort', e.target.value)} options={SORT_OPTIONS(isManager)} aria-label="Sort" />
+        {/* Unassigned: one click shows only leads that nobody owns yet (click again to show all) */}
+        {isManager && (
+          <Button onClick={() => setFilter('assignee', filters.assignee === 'unassigned' ? '' : 'unassigned')} aria-pressed={filters.assignee === 'unassigned'}
+            className={filters.assignee === 'unassigned' ? '!border-gold !bg-gold/10 !text-gold' : ''}>
+            Unassigned{unassignedCount !== null && <span className={cx('ml-0.5 rounded-full px-1.5 text-[11px] font-semibold', unassignedCount ? 'bg-amber-500/15 text-amber-600' : 'bg-border-subtle text-text-muted')}>{unassignedCount}</span>}
+          </Button>
+        )}
+        <Button onClick={() => setShowFilters(!showFilters)} className={panelCount ? '!border-gold !bg-gold/10 !text-gold' : ''}>
+          <SlidersHorizontal className="w-4 h-4" />More filters{panelCount ? ` (${panelCount})` : ''}
+        </Button>
+        {anyFilter && (
+          <Button onClick={clearFilters} title="Clear all filters" className="!text-rose-600 !border-rose-500/60 !bg-rose-500/10 hover:!bg-rose-600 hover:!text-white">
+            <X className="w-4 h-4" />Clear
+          </Button>
+        )}
+        <Button onClick={reload} title="Refresh" aria-label="Refresh"><RefreshCw className="w-4 h-4" /></Button>
         <Button variant="primary" onClick={() => setAddOpen(true)}><UserPlus className="w-4 h-4" />Add lead</Button>
       </div>
 
       {showFilters && (
         <div className="bg-card-bg border border-border-subtle rounded-2xl p-4 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3 items-end">
           <Field label="Disease category">
-            <Select value={filters.diseaseCategory || ''} placeholder="All" options={(settings?.diseaseCatalog || []).map((g) => g.category)}
+            <Select className={activeCls(filters.diseaseCategory)} value={filters.diseaseCategory || ''} placeholder="All" options={(settings?.diseaseCatalog || []).map((g) => g.category)}
               onChange={(e) => { setFilter('diseaseCategory', e.target.value); setFilter('diseaseName', ''); }} />
           </Field>
           <Field label="Name of disease">
-            <Select value={filters.diseaseName || ''} onChange={(e) => setFilter('diseaseName', e.target.value)} placeholder="All"
+            <Select className={activeCls(filters.diseaseName)} value={filters.diseaseName || ''} onChange={(e) => setFilter('diseaseName', e.target.value)} placeholder="All"
               options={(settings?.diseaseCatalog || []).filter((g) => !filters.diseaseCategory || g.category === filters.diseaseCategory).flatMap((g) => g.diseases)} />
           </Field>
-          <Field label="Lead source"><Select value={filters.source || ''} onChange={(e) => setFilter('source', e.target.value)} placeholder="All" options={settings?.sources || []} /></Field>
-          <Field label="Type of appointment"><Select value={filters.appointmentType || ''} onChange={(e) => setFilter('appointmentType', e.target.value)} placeholder="All" options={settings?.appointmentTypes || []} /></Field>
-          {isManager && <Field label="Mode of payment"><Select value={filters.paymentMode || ''} onChange={(e) => setFilter('paymentMode', e.target.value)} placeholder="All" options={settings?.paymentModes || []} /></Field>}
-          <Field label="Lost reason"><Select value={filters.lostReason || ''} onChange={(e) => setFilter('lostReason', e.target.value)} placeholder="All" options={settings?.lostReasons || []} /></Field>
+          <Field label="Type of appointment"><Select className={activeCls(filters.appointmentType)} value={filters.appointmentType || ''} onChange={(e) => setFilter('appointmentType', e.target.value)} placeholder="All" options={settings?.appointmentTypes || []} /></Field>
+          {isManager && <Field label="Mode of payment"><Select className={activeCls(filters.paymentMode)} value={filters.paymentMode || ''} onChange={(e) => setFilter('paymentMode', e.target.value)} placeholder="All" options={settings?.paymentModes || []} /></Field>}
+          <Field label="Lost reason"><Select className={activeCls(filters.lostReason)} value={filters.lostReason || ''} onChange={(e) => setFilter('lostReason', e.target.value)} placeholder="All" options={settings?.lostReasons || []} /></Field>
           <Field label="City"><TextFilter value={filters.city} onCommit={(v) => setFilter('city', v)} placeholder="Any" /></Field>
           <Field label="Hospital"><TextFilter value={filters.hospital} onCommit={(v) => setFilter('hospital', v)} placeholder="Any" /></Field>
           <Field label="Doctor"><TextFilter value={filters.doctor} onCommit={(v) => setFilter('doctor', v)} placeholder="Any" /></Field>
           <Field label="Referral agent"><TextFilter value={filters.referralAgent} onCommit={(v) => setFilter('referralAgent', v)} placeholder="Any" /></Field>
           <Field label="Age from"><TextFilter type="number" value={filters.ageMin} onCommit={(v) => setFilter('ageMin', v)} placeholder="Min" /></Field>
           <Field label="Age to"><TextFilter type="number" value={filters.ageMax} onCommit={(v) => setFilter('ageMax', v)} placeholder="Max" /></Field>
-          <Field label="Appointment from"><Input type="date" value={filters.appointmentFrom || ''} onChange={(e) => setFilter('appointmentFrom', e.target.value)} /></Field>
-          <Field label="Appointment to"><Input type="date" value={filters.appointmentTo || ''} onChange={(e) => setFilter('appointmentTo', e.target.value)} /></Field>
-          <Field label="Surgery from"><Input type="date" value={filters.surgeryFrom || ''} onChange={(e) => setFilter('surgeryFrom', e.target.value)} /></Field>
-          <Field label="Surgery to"><Input type="date" value={filters.surgeryTo || ''} onChange={(e) => setFilter('surgeryTo', e.target.value)} /></Field>
-          <Field label="Won from"><Input type="date" value={filters.wonFrom || ''} onChange={(e) => setFilter('wonFrom', e.target.value)} /></Field>
-          <Field label="Won to"><Input type="date" value={filters.wonTo || ''} onChange={(e) => setFilter('wonTo', e.target.value)} /></Field>
-          {isManager && (
-            <Field label="Owner">
-              <Select value={filters.assignee || ''} onChange={(e) => setFilter('assignee', e.target.value)} placeholder="Everyone"
-                options={[{ value: 'me', label: 'Me' }, { value: 'unassigned', label: 'Unassigned' }, ...userOpts]} />
-            </Field>
-          )}
-          <Field label="Priority"><Select value={filters.priority || ''} onChange={(e) => setFilter('priority', e.target.value)} placeholder="All" options={['Hot', 'High', 'Medium', 'Low']} /></Field>
+          <Field label="Appointment from"><Input type="date" className={activeCls(filters.appointmentFrom)} value={filters.appointmentFrom || ''} onChange={(e) => setFilter('appointmentFrom', e.target.value)} /></Field>
+          <Field label="Appointment to"><Input type="date" className={activeCls(filters.appointmentTo)} value={filters.appointmentTo || ''} onChange={(e) => setFilter('appointmentTo', e.target.value)} /></Field>
+          <Field label="Surgery from"><Input type="date" className={activeCls(filters.surgeryFrom)} value={filters.surgeryFrom || ''} onChange={(e) => setFilter('surgeryFrom', e.target.value)} /></Field>
+          <Field label="Surgery to"><Input type="date" className={activeCls(filters.surgeryTo)} value={filters.surgeryTo || ''} onChange={(e) => setFilter('surgeryTo', e.target.value)} /></Field>
+          <Field label="Won from"><Input type="date" className={activeCls(filters.wonFrom)} value={filters.wonFrom || ''} onChange={(e) => setFilter('wonFrom', e.target.value)} /></Field>
+          <Field label="Won to"><Input type="date" className={activeCls(filters.wonTo)} value={filters.wonTo || ''} onChange={(e) => setFilter('wonTo', e.target.value)} /></Field>
+          <Field label="Priority"><Select className={activeCls(filters.priority)} value={filters.priority || ''} onChange={(e) => setFilter('priority', e.target.value)} placeholder="All" options={['Hot', 'High', 'Medium', 'Low']} /></Field>
           <Field label="Follow-up">
-            <Select value={filters.followUp || ''} onChange={(e) => setFilter('followUp', e.target.value)} placeholder="Any"
+            <Select className={activeCls(filters.followUp)} value={filters.followUp || ''} onChange={(e) => setFilter('followUp', e.target.value)} placeholder="Any"
               options={[{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Due today' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'none', label: 'Not scheduled' }]} />
           </Field>
-          <Field label="Tag"><Select value={filters.tag || ''} onChange={(e) => setFilter('tag', e.target.value)} placeholder="Any" options={settings?.tags || []} /></Field>
-          <Field label="Lead date from"><Input type="date" value={filters.dateFrom || ''} onChange={(e) => setFilter('dateFrom', e.target.value)} /></Field>
-          <Field label="Lead date to"><Input type="date" value={filters.dateTo || ''} onChange={(e) => setFilter('dateTo', e.target.value)} /></Field>
-          <Field label="Sort">
-            <Select value={filters.sort || 'newest'} onChange={(e) => setFilter('sort', e.target.value)}
-              options={[{ value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }, { value: 'updated', label: 'Recently updated' }, { value: 'followup', label: 'Follow-up date' }, { value: 'appointment', label: 'Appointment date' }, { value: 'surgery', label: 'Surgery date' }, ...(isManager ? [{ value: 'value', label: 'Estimated value' }] : []), { value: 'name', label: 'Name A–Z' }]} />
-          </Field>
+          <Field label="Tag"><Select className={activeCls(filters.tag)} value={filters.tag || ''} onChange={(e) => setFilter('tag', e.target.value)} placeholder="Any" options={settings?.tags || []} /></Field>
+          <Field label="Lead date from"><Input type="date" className={activeCls(filters.dateFrom)} value={filters.dateFrom || ''} onChange={(e) => setFilter('dateFrom', e.target.value)} /></Field>
+          <Field label="Lead date to"><Input type="date" className={activeCls(filters.dateTo)} value={filters.dateTo || ''} onChange={(e) => setFilter('dateTo', e.target.value)} /></Field>
           {/* Bottom row: "never contacted" switch on the left, Clear all (red) on the right */}
           <div className="col-span-full flex flex-wrap items-center justify-between gap-3 pt-3 mt-1 border-t border-border-faint">
             {(() => {
@@ -246,7 +226,7 @@ export default function LeadsPage() {
                 </button>
               );
             })()}
-            {(activeCount > 0 || filters.search) && (
+            {anyFilter && (
               <Button size="sm" variant="danger" onClick={clearFilters}
                 className="font-semibold !text-rose-600 !border-rose-500/60 !bg-rose-500/10 hover:!bg-rose-600 hover:!text-white hover:!border-rose-600">
                 <X className="w-3.5 h-3.5" />Clear all{activeCount > 0 ? ` (${activeCount})` : ''}
@@ -258,7 +238,7 @@ export default function LeadsPage() {
 
       {/* Bulk bar (admins only) */}
       {isManager && selected.size > 0 && (
-        <div className="sticky top-20 lg:top-24 z-10 bg-bg-secondary border border-gold/40 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2 shadow-xl">
+        <div className="sticky top-[4.5rem] lg:top-20 z-10 bg-bg-secondary border border-gold/40 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-2 shadow-xl">
           <span className="text-sm text-gold font-semibold mr-2">{selected.size} selected</span>
           {isManager && <Button size="sm" onClick={() => setBulk({ action: 'assign', value: '' })}><Users className="w-3.5 h-3.5" />Assign</Button>}
           <Button size="sm" onClick={() => setBulk({ action: 'status', value: '' })}>Change stage</Button>

@@ -33,6 +33,13 @@ export default function ReportsPage() {
   const [data, setData] = useState<Overview | null>(null);
   const [team, setTeam] = useState<TeamRow[] | null>(null);
   const [showTable, setShowTable] = useState(false);
+  // "Overall" starts at the oldest lead in the CRM (so old imported data is included)
+  const [overallFrom, setOverallFrom] = useState<string | null>(null);
+  useEffect(() => {
+    CRM_API.getLeads({ sort: 'oldest', page: 1, limit: 1 })
+      .then((d) => setOverallFrom(d.leads[0] ? toLocalInput(new Date(d.leads[0].createdAt)).slice(0, 10) : day(0)))
+      .catch(() => setOverallFrom('2024-01-01'));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -63,7 +70,7 @@ export default function ReportsPage() {
         <div className="space-y-1.5 w-full sm:w-auto">
           <span className="block text-[10px] text-text-muted uppercase font-medium tracking-wide">Period</span>
           <div className="flex p-1 gap-1 rounded-xl bg-bg-primary/50 border border-border-subtle">
-            {PRESETS.map((p) => {
+            {[...PRESETS, ...(overallFrom ? [{ label: 'Overall', from: () => overallFrom }] : [])].map((p) => {
               const active = from === p.from() && to === day(0);
               return (
                 <button key={p.label} type="button" onClick={() => { setFrom(p.from()); setTo(day(0)); }}
