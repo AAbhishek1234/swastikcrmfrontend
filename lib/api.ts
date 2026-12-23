@@ -52,6 +52,7 @@ export interface Lead {
   appointmentType?: string;
   appointmentAt?: string | null;
   surgeryAt?: string | null;
+  surgeryCost?: number | null;
   paymentMode?: string;
   insuranceProvider?: string;
   hospitalName?: string;
@@ -354,7 +355,7 @@ export const CRM_API = {
   createLead: (body: Partial<Lead> & { assignedUser?: string | null }) => request<Lead>('POST', '/api/leads', body),
   updateLead: (id: string, body: Partial<Lead>) => request<Lead>('PATCH', `/api/leads/${id}`, body),
   deleteLead: (id: string) => request('DELETE', `/api/leads/${id}`),
-  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string, paymentMode?: string, surgeryAt?: string) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason, paymentMode, surgeryAt }),
+  updateLeadStatus: (id: string, status: string, comment = '', lostReason?: string, paymentMode?: string, surgeryAt?: string, surgeryCost?: number) => request<Lead>('PATCH', `/api/leads/${id}/status`, { status, comment, lostReason, paymentMode, surgeryAt, surgeryCost }),
   assignLead: (id: string, userId: string | null) => request<Lead>('PATCH', `/api/leads/${id}/assign`, { userId }),
   addLeadNote: (id: string, message: string, fileIds?: string[]) => request<Lead>('POST', `/api/leads/${id}/notes`, { message, ...(fileIds?.length && { fileIds }) }),
   updateLeadNote: (leadId: string, noteId: string, message: string) => request<Lead>('PATCH', `/api/leads/${leadId}/notes/${noteId}`, { message }),
@@ -367,7 +368,7 @@ export const CRM_API = {
 
   // Communication
   initiateCall: (id: string) => request<{ provider: string; telLink?: string; activityId?: string }>('POST', `/api/leads/${id}/call`),
-  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; paymentMode?: string; surgeryAt?: string; activityId?: string; direction?: string; fileIds?: string[] }) =>
+  logCall: (id: string, body: { outcome: string; duration?: number; notes?: string; nextFollowUpAt?: string | null; newStatus?: string; paymentMode?: string; surgeryAt?: string; surgeryCost?: number; activityId?: string; direction?: string; fileIds?: string[] }) =>
     request<{ lead: Lead }>('POST', `/api/leads/${id}/calls`, body),
   sendWhatsApp: (id: string, body: { templateId?: string; message?: string; nextFollowUpAt?: string | null }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/whatsapp`, body),
   sendEmail: (id: string, body: { templateId?: string; subject?: string; message?: string }) => request<{ sent: boolean; link: string | null }>('POST', `/api/leads/${id}/email`, body),
@@ -479,6 +480,18 @@ export const telUrl = (phone: string) => {
 
 /** Moving a lead into this stage asks for the date of surgery (the server checks it too). */
 export const SURGERY_DATE_STAGE = 'OPD Schedule';
+
+/** Moving a lead into this stage asks for the surgery cost (the server checks it too). */
+export const SURGERY_COST_STAGE = 'IPD Done';
+
+/** Surgery cost typed in a form: the number to send, or undefined when it is empty, invalid or unchanged. */
+export const newSurgeryCost = (typed: string, current?: number | null) => {
+  if (typed.trim() === '') return undefined;
+  const n = Number(typed);
+  return Number.isFinite(n) && n >= 0 && n !== current ? n : undefined;
+};
+/** Value for the surgery cost input. */
+export const costInput = (v?: number | null) => (v === null || v === undefined ? '' : String(v));
 
 /** Value for <input type="date"> (YYYY-MM-DD, local day) from an ISO date. */
 export const toDateInput = (d?: string | Date | null) => toLocalInput(d).slice(0, 10);

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Phone, RefreshCw, IndianRupee, ArrowRightLeft, ChevronLeft, ChevronRight } from 'lucide-react';
-import { CRM_API, Lead, Stage, errMsg, formatINR, SURGERY_DATE_STAGE, toDateInput, fromDateInput } from '../../../lib/api';
+import { CRM_API, Lead, Stage, errMsg, formatINR, SURGERY_DATE_STAGE, SURGERY_COST_STAGE, newSurgeryCost, costInput, toDateInput, fromDateInput } from '../../../lib/api';
 import { useCrm } from '../../../lib/store/store';
 import { Button, Loading, Select, PriorityBadge, Modal, Field, Textarea, cx } from '../../../components/ui';
-import { FollowUpLabel, useCallFlow, PaymentModePicker, SurgeryDateField } from '../../../components/LeadActions';
+import { FollowUpLabel, useCallFlow, PaymentModePicker, SurgeryDateField, SurgeryCostField, costBlocks } from '../../../components/LeadActions';
 
 type Column = { stage: Stage; count: number; value: number; leads: Lead[] };
 
@@ -24,6 +24,7 @@ export default function PipelinePage() {
   const [comment, setComment] = useState('');
   const [payment, setPayment] = useState('');
   const [surgery, setSurgery] = useState('');
+  const [cost, setCost] = useState('');
   // Phones show one stage at a time (drag and drop does not work on touch screens).
   const [mobileStage, setMobileStage] = useState<string | null>(null);
 
@@ -74,17 +75,18 @@ export default function PipelinePage() {
   useEffect(() => { load(); }, [load]);
   const { startCall, callModal } = useCallFlow(() => load());
 
-  const move = async (lead: Lead, to: string, reason?: string, note?: string, paymentMode?: string, surgeryAt?: string) => {
+  const move = async (lead: Lead, to: string, reason?: string, note?: string, paymentMode?: string, surgeryAt?: string, surgeryCost?: number) => {
     if (!columns) return;
     // Optimistic move
     const prev = columns;
+    const value = surgeryCost ?? lead.dealValue ?? 0;
     setColumns(columns.map((c) => {
       if (c.stage.name === lead.leadStatus) return { ...c, count: c.count - 1, value: c.value - (lead.dealValue || 0), leads: c.leads.filter((l) => l._id !== lead._id) };
-      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + (lead.dealValue || 0), leads: [{ ...lead, leadStatus: to, paymentMode: paymentMode || lead.paymentMode, surgeryAt: surgeryAt || lead.surgeryAt }, ...c.leads] };
+      if (c.stage.name === to) return { ...c, count: c.count + 1, value: c.value + value, leads: [{ ...lead, leadStatus: to, paymentMode: paymentMode || lead.paymentMode, surgeryAt: surgeryAt || lead.surgeryAt, surgeryCost: surgeryCost ?? lead.surgeryCost, dealValue: value }, ...c.leads] };
       return c;
     }));
     try {
-      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason, paymentMode, surgeryAt);
+      await CRM_API.updateLeadStatus(lead._id, to, note || 'Moved on pipeline board', reason, paymentMode, surgeryAt, surgeryCost);
       toast.success(`${lead.name} → ${to}`);
     } catch (e) { setColumns(prev); toast.error(errMsg(e)); }
   };
@@ -106,8 +108,9 @@ export default function PipelinePage() {
     // Won/lost ask for a comment (and a reason for lost); the first move from "New" asks for the mode of payment.
     const askPayment = cat !== 'lost' && lead.leadStatus === 'New';
     const askSurgery = to === SURGERY_DATE_STAGE;
-    if (cat === 'lost' || cat === 'won' || askPayment || askSurgery) {
-      setPendingMove({ lead, to }); setLostReason(''); setComment(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt));
+    const askCost = to === SURGERY_COST_STAGE;
+    if (cat === 'lost' || cat === 'won' || askPayment || askSurgery || askCost) {
+      setPendingMove({ lead, to }); setLostReason(''); setComment(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt)); setCost(costInput(lead.surgeryCost));
     }
     else move(lead, to);
   };
@@ -265,13 +268,17 @@ export default function PipelinePage() {
         const askSurgery = pendingMove.to === SURGERY_DATE_STAGE;
         const needsSurgery = askSurgery && !pendingMove.lead.surgeryAt;
         const newSurgery = askSurgery && surgery && surgery !== toDateInput(pendingMove.lead.surgeryAt) ? fromDateInput(surgery) : undefined;
+        const askCost = pendingMove.to === SURGERY_COST_STAGE;
+        const needsCost = askCost && (pendingMove.lead.surgeryCost === null || pendingMove.lead.surgeryCost === undefined);
+        const newCost = askCost ? newSurgeryCost(cost, pendingMove.lead.surgeryCost) : undefined;
         return (
         <Modal open onClose={() => setPendingMove(null)} size="sm" title={`Move to ${pendingMove.to}`} subtitle={pendingMove.lead.name}
-          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" disabled={(needsPayment && !payment) || (needsSurgery && !surgery)}
-            onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment, newPayment, newSurgery); setPendingMove(null); }}>Confirm</Button></>}>
+          footer={<><Button onClick={() => setPendingMove(null)}>Cancel</Button><Button variant="primary" disabled={(needsPayment && !payment) || (needsSurgery && !surgery) || (askCost && costBlocks(cost, needsCost))}
+            onClick={() => { move(pendingMove.lead, pendingMove.to, lostReason || undefined, comment, newPayment, newSurgery, newCost); setPendingMove(null); }}>Confirm</Button></>}>
           <div className="space-y-4">
             {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
             {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
+            {askCost && <SurgeryCostField value={cost} onChange={setCost} required={needsCost} />}
             {lost && (
               <Field label="Lost reason"><Select value={lostReason} onChange={(e) => setLostReason(e.target.value)} placeholder="Choose a reason" options={settings?.lostReasons || []} /></Field>
             )}

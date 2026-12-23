@@ -177,6 +177,21 @@ export default function LeadsPage() {
         <Button variant="primary" onClick={() => setAddOpen(true)}><UserPlus className="w-4 h-4" />Add lead</Button>
       </div>
 
+      {/* Lead count right under the filters, so the result of a filter is seen at once */}
+      {pagination && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 -mt-1 text-sm text-text-secondary" aria-live="polite">
+          <span className={cx('inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 border',
+            anyFilter ? 'bg-gold/10 border-gold/40 text-gold' : 'bg-card-bg border-border-subtle text-text-primary')}>
+            <span className="text-base font-bold leading-none">{pagination.totalLeads.toLocaleString('en-IN')}</span>
+            <span className="text-xs font-medium">{pagination.totalLeads === 1 ? 'lead' : 'leads'}</span>
+          </span>
+          <span className="text-xs text-text-muted">
+            {anyFilter ? 'match the selected filters' : 'in total'}
+            {pagination.totalPages > 1 && leads.length > 0 && ` · showing ${((pagination.currentPage - 1) * pagination.limit + 1).toLocaleString('en-IN')}–${((pagination.currentPage - 1) * pagination.limit + leads.length).toLocaleString('en-IN')}`}
+          </span>
+        </div>
+      )}
+
       {showFilters && (
         <div className="bg-card-bg border border-border-subtle rounded-2xl p-4 grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3 items-end">
           <Field label="Disease category">

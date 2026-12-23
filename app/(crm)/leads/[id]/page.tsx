@@ -10,13 +10,13 @@ import {
   UserCheck, Flag, Paperclip, ListChecks, History, Sparkles, X, Check, ClipboardEdit, Eye as EyeIcon, Hospital, Hash, Trophy, Lock, Wallet,
 } from 'lucide-react';
 import {
-  CRM_API, Lead, Activity, Task, LeadFile, errMsg, formatDateTime, formatDuration, formatINR, timeAgo, fromLocalInput, toDateInput, fromDateInput, formatSurgeryDate, SURGERY_DATE_STAGE, telUrl,
+  CRM_API, Lead, Activity, Task, LeadFile, errMsg, formatDateTime, formatDuration, formatINR, timeAgo, fromLocalInput, toDateInput, fromDateInput, formatSurgeryDate, SURGERY_DATE_STAGE, SURGERY_COST_STAGE, newSurgeryCost, costInput, telUrl,
 } from '../../../../lib/api';
 import { useCrm } from '../../../../lib/store/store';
 import {
   Button, Card, Loading, StageBadge, PriorityBadge, Tag, Tabs, Modal, Field, Select, Textarea, Input, Avatar, Empty, cx, WhatsAppIcon, WHATSAPP_GREEN,
 } from '../../../../components/ui';
-import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel, PaymentModePicker, SurgeryDateField, openWhatsAppChat } from '../../../../components/LeadActions';
+import { CallLogModal, MessageModal, TaskModal, LeadFormModal, useCallFlow, FollowUpLabel, PaymentModePicker, SurgeryDateField, SurgeryCostField, costBlocks, openWhatsAppChat } from '../../../../components/LeadActions';
 import { Attachments } from '../../../../components/Attachments';
 import TaskRow from '../../../../components/TaskRow';
 
@@ -122,10 +122,10 @@ export default function LeadProfilePage() {
   const currentIdx = openStages.findIndex((s) => s.name === lead.leadStatus);
   const category = stageCategory(lead.leadStatus);
 
-  const changeStage = async (status: string, comment: string, lostReason?: string, paymentMode?: string, surgeryAt?: string) => {
+  const changeStage = async (status: string, comment: string, lostReason?: string, paymentMode?: string, surgeryAt?: string, surgeryCost?: number) => {
     setBusy(true);
     try {
-      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason, paymentMode, surgeryAt);
+      const updated = await CRM_API.updateLeadStatus(lead._id, status, comment, lostReason, paymentMode, surgeryAt, surgeryCost);
       setLead(updated); loadTimeline(); loadTasks();
       toast.success(`Moved to ${status}`);
       setStageChange(null);
@@ -487,6 +487,7 @@ export default function LeadProfilePage() {
               ['Type of appointment', lead.appointmentType],
               ['Date of appointment', lead.appointmentAt ? formatDateTime(lead.appointmentAt) : ''],
               ['Date of surgery', formatSurgeryDate(lead.surgeryAt)],
+              ['Surgery cost', lead.surgeryCost !== null && lead.surgeryCost !== undefined ? formatINR(lead.surgeryCost) : ''],
               ['Mode of payment', lead.paymentMode],
               ['Insurance', isManager ? lead.insuranceProvider : ''],
               ['Estimated value', isManager && lead.dealValue ? formatINR(lead.dealValue) : ''],
@@ -544,7 +545,7 @@ export default function LeadProfilePage() {
 
 function StageChangeModal({ lead, to, lost, lostReasons, paymentModes, busy, onClose, onConfirm }: {
   lead: Lead; to: string; lost: boolean; lostReasons: string[]; paymentModes: string[]; busy: boolean; onClose: () => void;
-  onConfirm: (s: string, c: string, r?: string, p?: string, surgeryAt?: string) => void;
+  onConfirm: (s: string, c: string, r?: string, p?: string, surgeryAt?: string, surgeryCost?: number) => void;
 }) {
   const [comment, setComment] = useState('');
   const [reason, setReason] = useState('');
@@ -556,15 +557,20 @@ function StageChangeModal({ lead, to, lost, lostReasons, paymentModes, busy, onC
   const [surgery, setSurgery] = useState(toDateInput(lead.surgeryAt));
   const askSurgery = to === SURGERY_DATE_STAGE;
   const needsSurgery = askSurgery && !lead.surgeryAt;
-  const blocked = (needsPayment && !payment) || (needsSurgery && !surgery);
+  // Moving to "IPD Done" asks for the surgery cost
+  const [cost, setCost] = useState(costInput(lead.surgeryCost));
+  const askCost = to === SURGERY_COST_STAGE;
+  const needsCost = askCost && (lead.surgeryCost === null || lead.surgeryCost === undefined);
+  const blocked = (needsPayment && !payment) || (needsSurgery && !surgery) || (askCost && costBlocks(cost, needsCost));
   const newSurgery = askSurgery && surgery && surgery !== toDateInput(lead.surgeryAt) ? fromDateInput(surgery) : undefined;
   return (
     <Modal open onClose={onClose} size="sm" title={`Move to ${to}`} subtitle={`${lead.name} · currently ${lead.leadStatus}`}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={busy} disabled={blocked}
-        onClick={() => onConfirm(to, comment, reason || undefined, askPayment && payment && payment !== lead.paymentMode ? payment : undefined, newSurgery)}>Confirm</Button></>}>
+        onClick={() => onConfirm(to, comment, reason || undefined, askPayment && payment && payment !== lead.paymentMode ? payment : undefined, newSurgery, askCost ? newSurgeryCost(cost, lead.surgeryCost) : undefined)}>Confirm</Button></>}>
       <div className="space-y-4">
         {askPayment && <PaymentModePicker options={paymentModes} value={payment} onChange={setPayment} required={needsPayment} />}
         {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
+        {askCost && <SurgeryCostField value={cost} onChange={setCost} required={needsCost} />}
         {lost && <Field label="Lost reason"><Select value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Choose a reason" options={lostReasons} /></Field>}
         <Field label="Comment"><Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Why is the stage changing?" /></Field>
       </div>

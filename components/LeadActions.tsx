@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Phone, MessageCircle, Mail, CalendarPlus, UserPlus, Pencil, Clock } from 'lucide-react';
 import {
-  CRM_API, Lead, Template, Task, errMsg, toLocalInput, fromLocalInput, toDateInput, fromDateInput, SURGERY_DATE_STAGE, whatsAppUrl, telUrl,
+  CRM_API, Lead, Template, Task, errMsg, toLocalInput, fromLocalInput, toDateInput, fromDateInput, SURGERY_DATE_STAGE, SURGERY_COST_STAGE, newSurgeryCost, costInput, whatsAppUrl, telUrl,
 } from '../lib/api';
 import { useCrm } from '../lib/store/store';
 import { Modal, Button, Field, Input, Textarea, Select, Tag, WhatsAppIcon } from './ui';
@@ -109,6 +109,19 @@ export function SurgeryDateField({ value, onChange, required }: { value: string;
   );
 }
 
+/** Surgery cost, asked when a lead moves to "IPD Done". */
+export function SurgeryCostField({ value, onChange, required }: { value: string; onChange: (v: string) => void; required?: boolean }) {
+  const bad = value.trim() !== '' && !(Number(value) >= 0);
+  return (
+    <Field label="Surgery cost (₹)" required={required}
+      hint={bad ? 'Enter a valid amount.' : required && !value.trim() ? 'Enter the surgery cost to move this lead.' : undefined}>
+      <Input type="number" min={0} step="1" inputMode="numeric" autoFocus value={value} onChange={(e) => onChange(e.target.value)} placeholder="e.g. 45000" />
+    </Field>
+  );
+}
+/** True when the cost box blocks saving: required and empty, or not a valid amount. */
+export const costBlocks = (value: string, required: boolean) => (required && !value.trim()) || (value.trim() !== '' && !(Number(value) >= 0));
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Call: start + log outcome
 // ─────────────────────────────────────────────────────────────────────────────
@@ -123,15 +136,16 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
   const [newStatus, setNewStatus] = useState('');
   const [payment, setPayment] = useState('');
   const [surgery, setSurgery] = useState('');
+  const [cost, setCost] = useState('');
   const [followUp, setFollowUp] = useState('');
   const [direction, setDirection] = useState('outbound');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setOutcome('Connected'); setNotes(''); setNewStatus(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt)); setFollowUp(''); setDirection('outbound');
+    setOutcome('Connected'); setNotes(''); setNewStatus(''); setPayment(lead.paymentMode || ''); setSurgery(toDateInput(lead.surgeryAt)); setCost(costInput(lead.surgeryCost)); setFollowUp(''); setDirection('outbound');
     setMinutes(startedAt ? String(Math.max(0, Math.round((Date.now() - startedAt) / 60000))) : '');
-  }, [open, startedAt, lead.paymentMode, lead.surgeryAt]);
+  }, [open, startedAt, lead.paymentMode, lead.surgeryAt, lead.surgeryCost]);
 
   // Moving the lead out of "New" (not closing it as lost) asks for the mode of payment.
   const movingCat = newStatus ? settings?.stages.find((s) => s.name === newStatus)?.category : undefined;
@@ -140,6 +154,9 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
   // Moving to "OPD Schedule" asks for the date of surgery
   const askSurgery = newStatus === SURGERY_DATE_STAGE && lead.leadStatus !== SURGERY_DATE_STAGE;
   const needsSurgery = askSurgery && !lead.surgeryAt;
+  // Moving to "IPD Done" asks for the surgery cost
+  const askCost = newStatus === SURGERY_COST_STAGE && lead.leadStatus !== SURGERY_COST_STAGE;
+  const needsCost = askCost && (lead.surgeryCost === null || lead.surgeryCost === undefined);
 
   const save = async () => {
     setSaving(true);
@@ -151,6 +168,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
         newStatus: newStatus || undefined,
         paymentMode: askPayment && payment && payment !== lead.paymentMode ? payment : undefined,
         surgeryAt: askSurgery && surgery && surgery !== toDateInput(lead.surgeryAt) ? fromDateInput(surgery) : undefined,
+        surgeryCost: askCost ? newSurgeryCost(cost, lead.surgeryCost) : undefined,
         nextFollowUpAt: fromLocalInput(followUp),
         activityId,
       });
@@ -164,7 +182,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
 
   return (
     <Modal open={open} onClose={onClose} title={`Log call — ${lead.name}`} subtitle={lead.phone} icon={<Phone className="w-4 h-4" />}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={(needsPayment && !payment) || (needsSurgery && !surgery)} onClick={save}>Save call</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" loading={saving} disabled={(needsPayment && !payment) || (needsSurgery && !surgery) || (askCost && costBlocks(cost, needsCost))} onClick={save}>Save call</Button></>}>
       <div className="space-y-4">
         <Field label="Outcome" required>
           <div className="flex flex-wrap gap-1.5">
@@ -193,6 +211,7 @@ export function CallLogModal({ lead, open, onClose, onSaved, activityId, started
         </Field>
         {askPayment && <PaymentModePicker options={settings?.paymentModes || []} value={payment} onChange={setPayment} required={needsPayment} />}
         {askSurgery && <SurgeryDateField value={surgery} onChange={setSurgery} required={needsSurgery} />}
+        {askCost && <SurgeryCostField value={cost} onChange={setCost} required={needsCost} />}
         <Field label="Next follow-up">
           <FollowUpPicker value={followUp} onChange={setFollowUp} />
         </Field>
@@ -400,7 +419,7 @@ const emptyLead = {
   name: '', phone: '', alternatePhone: '', email: '', city: '', state: '', address: '', age: '', gender: '',
   source: 'Meta Ads', service: '', referralAgent: '', campaignName: '', priority: 'Medium', dealValue: '',
   diseaseCategory: '', diseaseName: '', appointmentType: '', appointmentAt: '', paymentMode: '', insuranceProvider: '',
-  hospitalName: '', doctorName: '', surgeryAt: '',
+  hospitalName: '', doctorName: '', surgeryAt: '', surgeryCost: '',
   tags: [] as string[], assignedUser: '', nextFollowUpAt: '', customFields: {} as Record<string, string>,
 };
 type LeadForm = typeof emptyLead;
@@ -423,7 +442,7 @@ const leadToForm = (lead: Lead): LeadForm => ({
   diseaseCategory: lead.diseaseCategory || '', diseaseName: lead.diseaseName || '',
   appointmentType: lead.appointmentType || '', appointmentAt: toLocalInput(lead.appointmentAt),
   paymentMode: lead.paymentMode || '', insuranceProvider: lead.insuranceProvider || '',
-  hospitalName: lead.hospitalName || '', doctorName: lead.doctorName || '', surgeryAt: toLocalInput(lead.surgeryAt),
+  hospitalName: lead.hospitalName || '', doctorName: lead.doctorName || '', surgeryAt: toLocalInput(lead.surgeryAt), surgeryCost: costInput(lead.surgeryCost),
   tags: lead.tags || [], assignedUser: (lead.assignedUser as string) || '', nextFollowUpAt: toLocalInput(lead.nextFollowUpAt),
   customFields: { ...(lead.customFields || {}) },
 });
@@ -508,6 +527,7 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
         appointmentType: form.appointmentType, appointmentAt: fromLocalInput(form.appointmentAt),
         paymentMode: form.paymentMode, insuranceProvider: needsInsurer ? form.insuranceProvider : '',
         hospitalName: form.hospitalName, doctorName: form.doctorName, surgeryAt: fromLocalInput(form.surgeryAt),
+        surgeryCost: form.surgeryCost.trim() === '' ? null : Number(form.surgeryCost) || 0,
         tags: form.tags, customFields: form.customFields,
       };
       if (!isManager) { delete body.dealValue; delete body.insuranceProvider; }
@@ -605,6 +625,7 @@ export function LeadFormModal({ open, onClose, onSaved, lead }: { open: boolean;
             <datalist id="lead-doctors">{doctors.map((d) => <option key={`${d.name}-${d.hospital}`} value={d.name}>{d.speciality || d.hospital}</option>)}</datalist>
           </Field>
           <Field label="Date of surgery"><Input type="datetime-local" value={form.surgeryAt} onChange={(e) => set('surgeryAt', e.target.value)} /></Field>
+          <Field label="Surgery cost (₹)"><Input type="number" min={0} value={form.surgeryCost} onChange={(e) => set('surgeryCost', e.target.value)} placeholder="Filled at IPD Done" /></Field>
         </FormSection>
 
         <FormSection title={lead ? 'Follow-up & tags' : 'Assignment & follow-up'}>
